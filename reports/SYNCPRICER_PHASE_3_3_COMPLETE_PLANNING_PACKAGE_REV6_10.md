@@ -1,0 +1,1440 @@
+# SYNCPRICER: PHASE 3.3 COMPLETE MASTER PLANNING PACKAGE (REVISION 6.10)
+## Configurable Endpoints and Outbound Payload Templates
+### Consolidated System Architecture, Technical Specifications, Implementation Roadmap & Verification Framework
+
+**Document Reference:** SYNCPRICER-PHASE-3-3-MASTER-REV6.10  
+**Phase:** Phase 3.3 — Configurable Endpoints and Outbound Payload Templates  
+**Revision:** 6.10  
+**Date:** November 21, 2026  
+**Target Repository:** `C:\Users\BigSam\Documents\PROJECT 001\NEW-SAAS` (master @ b0ec9d6)  
+**Reference Repository:** `C:\Users\BigSam\Documents\DEVICE-PRO` (main @ d0c8c3e / 51955fa — Strictly Read-Only)  
+**Execution Mode:** Pure Documentation, Architecture Correction & Verification Only  
+**Implementation Authorization:** NOT GRANTED — PLANNING ONLY  
+
+---
+
+## Master Package Executive Preamble
+
+This consolidated planning document represents the complete, reconciled, and verified Revision 6.10 master planning package for **SyncPricer Phase 3.3**. 
+
+Revision 6.10 incorporates all five mandatory technical corrections:
+1. **PostgreSQL Retention Purge under FORCE ROW LEVEL SECURITY (Correction A):** Complete role hierarchy (`syncpricer_app`, `syncpricer_retention_worker`, `syncpricer_admin`), dedicated `security_admin` schema, `SECURITY DEFINER` function with `search_path = pg_catalog, pg_temp`, caller attribution recording `SESSION_USER`, statutory internal cutoff derivation (minimum 90 days), and chunked independent transactions with `FOR UPDATE SKIP LOCKED`.
+2. **Complete 30-Combination HTTP Redirect Policy Matrix (Correction B):** Full $6 \times 5$ redirect matrix. Strict rejection of 301/302 for state-changing methods (POST even without body, PUT, PATCH, DELETE); preservation of HEAD under 303; body classification (none, immutable buffered, replayable stream, non-replayable stream); cross-origin credential stripping; and resolution of mTLS contradictions by strictly prohibiting cross-origin redirects under client certificate authentication by default (with merchant override setting `allowCrossOriginMtlsStrip: true`).
+3. **Deterministic Byte-Based AAD Parser Contract (Correction C):** Length-prefixed AAD structure using UTF-8 byte lengths, strict UTF-8 decoding (rejecting overlong encodings, surrogates, and embedded nulls), field domain validation, and canonical round-trip verification, while preserving all four recalculated test vectors.
+4. **mTLS Connection Pool Isolation & Server Certificate Security (Correction D):** Keyed `https.Agent` pools by full identity fingerprint tuple (`protocol:host:port:pinnedIp:storeId:tlsIdentityHash:caTrustHash:tlsPolicyVersion`), hardcoded `maxCachedSessions: 0`, and prohibited customer JavaScript `checkServerIdentity` bypasses.
+5. **Neutralization of Premature Owner Decisions in Test Plan (Correction E):** Separated universal test invariants from conditional tests tagged to pending Owner Decisions A through E.
+
+### Master Table of Contents
+- **PART 1:** Phase 3.3 Source Inspection Report (Revision 6.10)
+- **PART 2:** Phase 3.3 Architecture Design (Revision 6.10)
+- **PART 3:** Phase 3.3 Implementation Plan (Revision 6.10)
+- **PART 4:** Phase 3.3 Testing and Acceptance Criteria (Revision 6.10)
+- **PART 5:** Phase 3.3 Architecture Revision Changelog (Revision 6.10)
+
+================================================================================
+
+
+================================================================================
+## PART 1: PHASE 3.3 SOURCE INSPECTION REPORT (REVISION 6.10)
+**Source File:** `docs/PHASE_3_3_SOURCE_INSPECTION_REPORT.md`
+================================================================================
+
+# SYNCPRICER: PHASE 3.3 SOURCE INSPECTION REPORT (REVISION 6.10)
+## Baseline Verification, Boundary Integrity, and Technical Reconciliation
+
+**Document Reference:** SP-SOURCE-INSPECTION-PHASE-3-3-REV6.10  
+**Phase:** Phase 3.3 — Configurable Endpoints and Outbound Payload Templates  
+**Revision:** 6.10  
+**Date:** November 21, 2026  
+**Target Repository:** `C:\Users\BigSam\Documents\PROJECT 001\NEW-SAAS`  
+**Reference Repository:** `C:\Users\BigSam\Documents\DEVICE-PRO` (Strictly Read-Only Reference)  
+**Execution Mode:** Pure Documentation, Architecture Correction & Verification Only  
+**Implementation Authorization:** NOT GRANTED — PLANNING ONLY  
+
+---
+
+## 1. Executive Summary & Repository Guardrails
+
+This report provides the authoritative baseline source inspection, boundary verification, and technical specification for **SyncPricer Phase 3.3 Revision 6.10**. Revision 6.10 resolves the five critical technical blockers identified in previous reviews:
+1. **PostgreSQL Retention Purge under FORCE ROW LEVEL SECURITY (Correction A):** Complete role and privilege specification separating `syncpricer_app`, `syncpricer_retention_worker`, and `syncpricer_admin`; explicit schema security on `security_admin`; dedicated `SECURITY DEFINER` function with `search_path = pg_catalog, pg_temp`; caller attribution capturing `SESSION_USER` and transaction-authenticated worker identity; internal statutory retention cutoff computation (preventing premature deletion); and independent chunked transactions using `FOR UPDATE SKIP LOCKED`.
+2. **Complete 30-Combination HTTP Redirect Policy Matrix (Correction B):** Full 6 methods (GET, HEAD, POST, PUT, PATCH, DELETE) $\times$ 5 status codes (301, 302, 303, 307, 308) matrix. Strict prohibition of 301/302 for state-changing methods (POST even without body, PUT, PATCH, DELETE); preservation of HEAD under 303 (RFC 7231 §6.4.4); deterministic body classification (no body, immutable buffered, replayable stream, non-replayable stream); cross-origin credential stripping; and resolution of mTLS contradictions by strictly prohibiting cross-origin redirects under client certificate authentication by default (with merchant-explicit override setting `allowCrossOriginMtlsStrip: true`).
+3. **Deterministic Byte-Based AAD Parser Contract (Correction C):** Formal length-prefixed specification using UTF-8 byte lengths (`Buffer.byteLength`), strict rejection of malformed or non-canonical UTF-8 (overlong encodings, surrogates, truncated sequences, embedded nulls), field domain validation (canonical UUIDv4, envelope version, key version, secret types), and canonical round-trip byte identity (`serialize(parse(serialize(x))) === serialize(x)`), while preserving all four recalculated test vectors.
+4. **mTLS Connection Pool Isolation & Server Certificate Security (Correction D):** Complete connection pool isolation key incorporating safe non-reversible identity fingerprints (`SHA256(cert + key)`), CA trust hashes, destination IP, store ID, and TLS policy version; zero-leakage TLS session isolation (`maxCachedSessions: 0`); and strict server certificate validation with complete prohibition of customer JavaScript `checkServerIdentity` bypasses.
+5. **Neutralization of Premature Owner Decisions in Test Plan (Correction E):** Explicit separation of universal test invariants from conditional tests tagged to pending Owner Decisions A through E.
+
+### 1.1 Mandatory Engineering Guardrails
+- **Zero Implementation Authorization:** Implementation authorization remains **NOT GRANTED**. No application source files, migrations, database schemas, dependencies, or automated test runners are modified or executed.
+- **Reference Project Boundary:** `C:\Users\BigSam\Documents\DEVICE-PRO` remains strictly read-only. No connections, execution, dependencies, or credential access are permitted.
+- **Independent Architecture:** SyncPricer is an independent multi-tenant SaaS integration engine designed for custom ecommerce platforms (PHP, Laravel, Node.js, Next.js, Django, Spring, ASP.NET). Shopify and WooCommerce connectors are optional secondary adapters.
+- **Owner Decisions Preserved:** Decisions A through E remain strictly `PENDING OWNER APPROVAL`.
+
+---
+
+## 2. Baseline Architecture & Connector Inventory
+
+### 2.1 Repository Structure & Package Topology
+The SyncPricer workspace at `C:\Users\BigSam\Documents\PROJECT 001\NEW-SAAS` is structured as a TypeScript monorepo managed via npm workspaces:
+- `apps/api`: Fastify HTTP API service handling authentication, store management, and webhook ingestion.
+- `packages/connectors`: Outbound integration layer containing Shopify, WooCommerce, and Custom API connectors.
+- `packages/database`: PostgreSQL data access layer utilizing `pg` connection pooling and Row-Level Security.
+- `packages/shared`: Shared data transfer objects (DTOs), validation utilities, and cryptographic primitives.
+
+### 2.2 Baseline Test Execution Evidence
+Inspection of the existing test suite confirms:
+- **Baseline Test Files:** 11 existing test files across `tests/unit/` and `tests/integration/`.
+- **Existing Runner Tests:** 333 passing tests (165 Stage 1/2 baseline leaf tests + 150 Phase 3.2 leaf tests + 18 wrapper describe blocks).
+- **Phase 3.3 Status:** Zero Phase 3.3 tests have been executed or implemented. All 159 planned Phase 3.3 tests documented herein are prospective specifications.
+
+---
+
+## 3. Network Boundary & SSRF Defense Architecture
+
+### 3.1 Strict Node.js DNS Typing Contract
+Outbound HTTP requests resolve hostnames through a hardened DNS resolver wrapping `dns.promises.lookup`:
+- `all: true` option is mandatory to inspect all returned A and AAAA records.
+- Node.js returns IP family as a numeric literal: `4` for IPv4 and `6` for IPv6 (never strings `'IPv4'` or `'IPv6'`).
+- The resolver maps numeric family types to canonical IP strings and validates every address against the SSRF blocklist. If ANY returned IP address belongs to a prohibited range, the entire resolution fails closed (`SSRF_PROHIBITED_IP`).
+
+### 3.2 Exhaustive IANA Special-Purpose Address Registry (RFC 6890)
+The SSRF validation engine enforces blocking across all IANA special-purpose ranges:
+- **IPv4 Prohibited Ranges:**
+  - `0.0.0.0/8` (Current network / "this host")
+  - `10.0.0.0/8` (RFC 1918 Private-Use)
+  - `100.64.0.0/10` (RFC 6598 Shared Address Space / Carrier-Grade NAT)
+  - `127.0.0.0/8` (RFC 1122 Loopback)
+  - `169.254.0.0/16` (RFC 3927 Link-Local / Cloud Metadata 169.254.169.254)
+  - `172.16.0.0/12` (RFC 1918 Private-Use)
+  - `192.0.0.0/24` (RFC 6890 IETF Protocol Assignments)
+  - `192.0.2.0/24` (RFC 5737 Documentation TEST-NET-1)
+  - `192.88.99.0/24` (RFC 7526 6to4 Anycast Relay)
+  - `192.168.0.0/16` (RFC 1918 Private-Use)
+  - `198.18.0.0/15` (RFC 2544 Benchmarking)
+  - `198.51.100.0/24` (RFC 5737 Documentation TEST-NET-2)
+  - `203.0.113.0/24` (RFC 5737 Documentation TEST-NET-3)
+  - `224.0.0.0/4` (RFC 5771 Multicast)
+  - `240.0.0.0/4` (RFC 1112 Reserved / Future Use)
+  - `255.255.255.255/32` (RFC 919 Limited Broadcast)
+- **IPv6 Prohibited Ranges:**
+  - `::1/128` (RFC 4291 Loopback)
+  - `::/128` (RFC 4291 Unspecified)
+  - `::ffff:0:0/96` (RFC 4291 IPv4-mapped IPv6 — unmapped and evaluated against IPv4 rules)
+  - `64:ff9b::/96` (RFC 6052 Well-Known Prefix IPv4/IPv6 translation — unmapped and evaluated)
+  - `64:ff9b:1::/48` (RFC 8215 Local Well-Known Prefix translation — unmapped and evaluated)
+  - `100::/64` (RFC 6666 Discard-Only Address Block)
+  - `2001:db8::/32` (RFC 3849 Documentation)
+  - `2002::/16` (RFC 3056 6to4 Relay — unmapped and evaluated)
+  - `fc00::/7` (RFC 4193 Unique Local Address - ULA)
+  - `fe80::/10` (RFC 4291 Link-Local Unicast)
+  - `ff00::/8` (RFC 4291 Multicast)
+
+### 3.3 Strict Canonical IPv4 Parsing & Alternate Representation Rejection
+The network transport strictly requires canonical dotted-decimal IPv4 representation (`d.d.d.d` where each `d` is a decimal integer $0 \le d \le 255$ without leading zeros). Alternate representations (octal `0177.0.0.1`, hexadecimal `0x7f000001`, single integer dword `2130706433`, or leading zeros `127.000.000.001`) are strictly rejected prior to DNS lookup or socket creation (`INVALID_IP_FORMAT`).
+
+### 3.4 Outbound HTTP Redirect Matrix, Body Semantics & Security Policy (Correction B)
+SyncPricer establishes a single, deterministic, exhaustive 30-combination HTTP redirect matrix covering all 6 supported methods (GET, HEAD, POST, PUT, PATCH, DELETE) $\times$ 5 redirect status codes (301, 302, 303, 307, 308).
+
+#### Complete 30-Combination Redirect Matrix:
+
+| Request Method | HTTP Status | Action / Outcome | Method Transformed? | Body Handling | Security Constraints |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **GET** | 301 | Follow Redirect | No (GET $\to$ GET) | No body | Revalidate DNS/SSRF; strip credentials if cross-origin |
+| **GET** | 302 | Follow Redirect | No (GET $\to$ GET) | No body | Revalidate DNS/SSRF; strip credentials if cross-origin |
+| **GET** | 303 | Follow Redirect | No (GET $\to$ GET) | No body | Revalidate DNS/SSRF; strip credentials if cross-origin |
+| **GET** | 307 | Follow Redirect | No (GET $\to$ GET) | No body | Revalidate DNS/SSRF; strip credentials if cross-origin |
+| **GET** | 308 | Follow Redirect | No (GET $\to$ GET) | No body | Revalidate DNS/SSRF; strip credentials if cross-origin |
+| **HEAD** | 301 | Follow Redirect | No (HEAD $\to$ HEAD) | No body | Revalidate DNS/SSRF; strip credentials if cross-origin |
+| **HEAD** | 302 | Follow Redirect | No (HEAD $\to$ HEAD) | No body | Revalidate DNS/SSRF; strip credentials if cross-origin |
+| **HEAD** | 303 | Follow Redirect | **No (HEAD $\to$ HEAD)** | No body | **RFC 7231 §6.4.4: HEAD is NEVER converted to GET** |
+| **HEAD** | 307 | Follow Redirect | No (HEAD $\to$ HEAD) | No body | Revalidate DNS/SSRF; strip credentials if cross-origin |
+| **HEAD** | 308 | Follow Redirect | No (HEAD $\to$ HEAD) | No body | Revalidate DNS/SSRF; strip credentials if cross-origin |
+| **POST** | 301 | **REJECTED** | N/A | Preserved/Halted | **Strictly rejected even for bodyless POST (`REDIRECT_METHOD_CONVERSION_PROHIBITED`)** |
+| **POST** | 302 | **REJECTED** | N/A | Preserved/Halted | **Strictly rejected even for bodyless POST (`REDIRECT_METHOD_CONVERSION_PROHIBITED`)** |
+| **POST** | 303 | Follow Redirect | **Yes (POST $\to$ GET)** | **Body Discarded** | Body discarded cleanly; credentials stripped if cross-origin |
+| **POST** | 307 | Conditional | No (POST $\to$ POST) | Replay Buffered | **Same-origin: replay buffered. Cross-origin: REJECTED. Stream: Fail closed** |
+| **POST** | 308 | Conditional | No (POST $\to$ POST) | Replay Buffered | **Same-origin: replay buffered. Cross-origin: REJECTED. Stream: Fail closed** |
+| **PUT** | 301 | **REJECTED** | N/A | Preserved/Halted | **Strictly rejected (`REDIRECT_METHOD_CONVERSION_PROHIBITED`)** |
+| **PUT** | 302 | **REJECTED** | N/A | Preserved/Halted | **Strictly rejected (`REDIRECT_METHOD_CONVERSION_PROHIBITED`)** |
+| **PUT** | 303 | Follow Redirect | **Yes (PUT $\to$ GET)** | **Body Discarded** | Body discarded cleanly; credentials stripped if cross-origin |
+| **PUT** | 307 | Conditional | No (PUT $\to$ PUT) | Replay Buffered | Same-origin: replay buffered. Cross-origin: REJECTED. Stream: Fail closed |
+| **PUT** | 308 | Conditional | No (PUT $\to$ PUT) | Replay Buffered | Same-origin: replay buffered. Cross-origin: REJECTED. Stream: Fail closed |
+| **PATCH** | 301 | **REJECTED** | N/A | Preserved/Halted | **Strictly rejected (`REDIRECT_METHOD_CONVERSION_PROHIBITED`)** |
+| **PATCH** | 302 | **REJECTED** | N/A | Preserved/Halted | **Strictly rejected (`REDIRECT_METHOD_CONVERSION_PROHIBITED`)** |
+| **PATCH** | 303 | Follow Redirect | **Yes (PATCH $\to$ GET)**| **Body Discarded** | Body discarded cleanly; credentials stripped if cross-origin |
+| **PATCH** | 307 | Conditional | No (PATCH $\to$ PATCH)| Replay Buffered | Same-origin: replay buffered. Cross-origin: REJECTED. Stream: Fail closed |
+| **PATCH** | 308 | Conditional | No (PATCH $\to$ PATCH)| Replay Buffered | Same-origin: replay buffered. Cross-origin: REJECTED. Stream: Fail closed |
+| **DELETE**| 301 | **REJECTED** | N/A | Preserved/Halted | **Strictly rejected (`REDIRECT_METHOD_CONVERSION_PROHIBITED`)** |
+| **DELETE**| 302 | **REJECTED** | N/A | Preserved/Halted | **Strictly rejected (`REDIRECT_METHOD_CONVERSION_PROHIBITED`)** |
+| **DELETE**| 303 | Follow Redirect | **Yes (DELETE $\to$ GET)**| **Body Discarded** | Body discarded cleanly; credentials stripped if cross-origin |
+| **DELETE**| 307 | Conditional | No (DELETE $\to$ DELETE)| Replay Buffered | Same-origin: replay buffered. Cross-origin: REJECTED. Stream: Fail closed |
+| **DELETE**| 308 | Conditional | No (DELETE $\to$ DELETE)| Replay Buffered | Same-origin: replay buffered. Cross-origin: REJECTED. Stream: Fail closed |
+
+#### Request Body Replayability Classification:
+1. **No Body:** Cleanly redirected without body handling.
+2. **Immutable Buffered Body (`Buffer` / `Uint8Array`):** Replayed on same-origin redirects under 307/308. Replaying across origins is strictly prohibited (`CROSS_ORIGIN_BODY_REDIRECT_PROHIBITED`). Discarded cleanly on 303 conversion to GET.
+3. **Replayable Stream:** Stream factory instantiated on demand; previous stream destroyed cleanly via `stream.destroy()`. Same-origin only.
+4. **Non-Replayable Stream (`stream.Readable`):** Once consumed or partially read, cannot be rewound. Under 307/308, the client fails closed immediately (`STREAM_BODY_NOT_REPLAYABLE`) and destroys the stream to release resources.
+
+#### Cross-Origin Security & Credential Stripping:
+- **Origin Definition:** Complete security tuple `(protocol, hostname, port)`. Any difference in scheme, host, or effective port constitutes cross-origin.
+- **Hop Revalidation:** Target URL parsed, DNS resolved with strict typing, SSRF checked against all IANA ranges, and IP pinned to socket.
+- **Credential Stripping:** On any cross-origin redirect hop, the client unconditionally strips:
+  - `Authorization` and `Proxy-Authorization` headers.
+  - `Cookie` headers.
+  - Custom API key headers (`X-API-Key`, `ApiKey`, etc.).
+  - Merchant-configured secret headers.
+  - Basic authentication embedded in URL credentials (`https://user:pass@host`).
+- **mTLS Redirect Coherence:**
+  - **Strict Default:** If client certificate authentication (`cert`, `key`, `pfx`, `passphrase`) is configured, cross-origin redirects are **STRICTLY REJECTED** (`CROSS_ORIGIN_MTLS_REDIRECT_PROHIBITED`).
+  - **Merchant Override Setting:** ONLY if explicitly configured by the merchant via `allowCrossOriginMtlsStrip: true`:
+    - The client identity credentials (`cert`, `key`, `pfx`, `passphrase`) are stripped.
+    - Server trust settings (`ca`, `rejectUnauthorized: true`) are retained.
+    - A fresh, isolated connection is initiated without client certificates.
+- **Redirect Limits & Loop Defense:** Maximum 5 hops ceiling (`MAX_REDIRECTS_EXCEEDED`); circular redirect detection via visited URL set (`REDIRECT_LOOP_DETECTED`).
+
+### 3.5 mTLS Connection Pool Isolation & Server Certificate Security (Correction D)
+To prevent connection reuse between materially different tenant identities or security boundaries:
+- **Complete Isolation Key:** Sockets in `https.Agent` pools are partitioned by the comprehensive isolation tuple:
+  `${protocol}://${hostname}:${port}:${pinnedIp}:${storeId}:${tlsIdentityHash}:${caTrustHash}:${tlsPolicyVersion}`
+  - `tlsIdentityHash`: Safe, non-reversible SHA-256 fingerprint:
+    - PEM mode: `SHA256(cert_pem + "\n" + key_pem)`
+    - PFX mode: `SHA256(pfx_binary + "\n" + passphrase)`
+    - No client certificate: `'none'`
+    - **Raw private keys, passwords, or certificate material NEVER appear in pool keys, logs, APM traces, or error strings.**
+  - `caTrustHash`: Safe SHA-256 fingerprint of custom CA bundle (`SHA256(custom_ca_pem)`), or `'system'`.
+  - `tlsPolicyVersion`: Monotonically increasing generation number tracking certificate rotations.
+- **Zero-Leakage TLS Session Isolation:**
+  - `maxCachedSessions: 0` is hardcoded on all `https.Agent` instances.
+  - TLS session tickets and Session IDs are isolated per connection tuple.
+  - Upon certificate rotation or store configuration deactivation, all active sockets in the corresponding pool entry are destroyed via `socket.destroy()` and removed from cache.
+- **Strict Server Certificate Validation:**
+  - `rejectUnauthorized: true` is immutable and cannot be disabled by merchant configuration.
+  - Customer-supplied JavaScript for `checkServerIdentity` is **STRICTLY PROHIBITED** (only standard RFC 6125 native hostname verification is executed).
+
+---
+
+## 4. Pure AST Outbound Payload Template Engine
+
+To prevent arbitrary code execution vulnerabilities while supporting custom ecommerce payload formats:
+- **Pure AST Architecture:** Uses a sandboxed abstract syntax tree parser supporting variable interpolation (`{{ product.title }}`), nested traversal (`{{ product.specifications.color }}`), array indexing (`{{ product.images[0] }}`), conditional evaluation (`{% if ... %}`), and safe formatting filters (`round`, `upcase`, `downcase`, `strip`, `default`).
+- **Resource Budgets:** Enforces maximum AST depth of 5, maximum node visit count of 1,000 operations, and maximum serialized payload size of 64 KB per product item.
+- **Sanitization:** Evaluator defends against prototype pollution (`__proto__`, `constructor`, `prototype`) and executes without dynamic code evaluation primitives (`eval`, `Function`, `vm`).
+
+---
+
+## 5. Secret Vault Cryptographic Contract & Deterministic AAD Parsing (Correction C)
+
+### 5.1 AES-256-GCM Nonce Management & Invocation Limits
+- **Algorithm:** AES-256-GCM with 96-bit (12-byte) initialization vectors generated via `crypto.randomBytes(12)` and 128-bit authentication tags.
+- **NIST SP 800-38D Conformance:** Under random 96-bit IV generation, the probability of an IV collision reaches $2^{-32}$ at $2^{32}$ operations. To enforce strict cryptographic safety, SyncPricer establishes an operational ceiling of $2^{20}$ (1,048,576) encryption operations per key version. An atomic usage counter tracks invocations and forces key rotation before reaching the threshold.
+
+### 5.2 Deterministic Byte-Based AAD Parser Contract
+- **Format:** `AADv1:<eLen>:<envelopeVersion>:<kLen>:<keyVersion>:<tLen>:<tenantId>:<sLen>:<storeId>:<stLen>:<secretType>`
+- **Length Counting:** Field length prefixes represent exact UTF-8 byte lengths calculated via `Buffer.byteLength(val, 'utf8')`, NOT character counts.
+- **Null Representation:** If `storeId` is null, the length prefix is serialized as `-1` with no trailing colon for that field (e.g. `...:36:tenant-uuid:-1:stLen:...`), occupying 0 value bytes.
+- **Strict UTF-8 Validation:** Parser decodes bytes with strict error checking. Overlong encodings, surrogate halves, invalid continuation bytes, and embedded nulls (`0x00`) are rejected (`MALFORMED_UTF8_AAD`).
+- **Domain Constraints:**
+  - `envelopeVersion`: Exactly `'v1'`.
+  - `keyVersion`: Decimal integer string $ge 1$ without leading zeros.
+  - `tenantId`: Canonical lowercase UUIDv4 format (36 bytes).
+  - `storeId`: Null or canonical lowercase UUIDv4 format (36 bytes).
+  - `secretType`: Must belong to allowlist (`'API_KEY'`, `'BEARER_TOKEN'`, `'BASIC_AUTH_PASSWORD'`, `'OAUTH2_CLIENT_SECRET'`, `'CUSTOM_HEADER'`, `'MTLS_CLIENT_KEY'`, `'MTLS_PFX_PASSPHRASE'`).
+- **Canonical Round-Trip Contract:** `serialize(parse(serialize(x))) === serialize(x)` byte-for-byte. Any extra trailing bytes or non-canonical encodings are rejected (`TRAILING_DATA_IN_AAD`).
+- **Preserved Test Vectors:** All four recalculated test vectors are preserved intact:
+  - Vector 1 (API key, store non-null, 104 bytes, SHA-256: `94a718a70904a08f50444318c86d88f9185a8a18fa10b9ef4be01e712399dfeb`)
+  - Vector 2 (OAuth2 secret, store non-null, 110 bytes, SHA-256: `3d834b6bb088be30ea45ba916c84c17b70cf27329598aeb649841f3918a36fa2`)
+  - Vector 3 (Bearer token, store NULL, 75 bytes, SHA-256: `3928d9b932be4300e84ef2a233633d779fdfcb63945c7e1bc3a8a927fa10b372`)
+  - Vector 4 (Custom header, multibyte UTF-8, 117 bytes, SHA-256: `2b8ce5f661ea06ebbe8ec4e7ebcae9ebc7fa093c837517c5b6ae06fe1d45c85d`)
+
+---
+
+## 6. Comprehensive PostgreSQL Security Model & Persistence Parity (Correction A)
+
+### 6.1 Role and Privilege Model
+To eliminate RLS bypass vulnerabilities and establish complete separation of duties:
+1. **Application Role (`syncpricer_app`):**
+   - `LOGIN: true`, `SUPERUSER: false`, `BYPASSRLS: false`.
+   - Table ownership: None.
+   - Privileges: `USAGE` on `public`. `SELECT`, `INSERT`, `UPDATE` on `public.store_endpoint_configurations`. `SELECT`, `INSERT` on `public.audit_logs`.
+   - Direct Delete: `REVOKE DELETE ON TABLE public.audit_logs FROM syncpricer_app;`
+   - Access to `security_admin`: Strictly `REVOKE ALL`.
+2. **Retention Worker Role (`syncpricer_retention_worker`):**
+   - `LOGIN: true`, `SUPERUSER: false`, `BYPASSRLS: false`.
+   - Table ownership: None.
+   - Privileges: `USAGE` on `security_admin`.
+   - Direct Table Access: Zero direct `SELECT`, `INSERT`, `UPDATE`, or `DELETE` grants on `public.audit_logs` or `public.store_endpoint_configurations`.
+   - Execution Grant: `GRANT EXECUTE ON FUNCTION security_admin.purge_expired_audit_logs(INTEGER) TO syncpricer_retention_worker;`
+3. **Admin / Migration Role (`syncpricer_admin`):**
+   - `NOLOGIN: true` (or restricted migration administrative role), `SUPERUSER: false`, `BYPASSRLS: false`.
+   - Table ownership: Owner of `public.store_endpoint_configurations`, `public.audit_logs`, and `security_admin` schema objects.
+
+### 6.2 FORCE RLS and Policy Enforcement
+Under PostgreSQL, setting `FORCE ROW LEVEL SECURITY` ensures that even table owners are subject to RLS policies.
+- `ALTER TABLE public.store_endpoint_configurations ENABLE ROW LEVEL SECURITY;`
+- `ALTER TABLE public.store_endpoint_configurations FORCE ROW LEVEL SECURITY;`
+- `ALTER TABLE public.audit_logs ENABLE ROW LEVEL SECURITY;`
+- `ALTER TABLE public.audit_logs FORCE ROW LEVEL SECURITY;`
+- **Application Isolation Policy on Audit Logs:**
+  ```sql
+  CREATE POLICY audit_tenant_isolation_select ON public.audit_logs
+    FOR SELECT TO syncpricer_app
+    USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::UUID);
+
+  CREATE POLICY audit_tenant_isolation_insert ON public.audit_logs
+    FOR INSERT TO syncpricer_app
+    WITH CHECK (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::UUID);
+  ```
+- **Retention Purge Policy on Audit Logs:**
+  ```sql
+  CREATE POLICY audit_retention_purge_delete ON public.audit_logs
+    FOR DELETE TO syncpricer_admin
+    USING (
+      is_legal_hold = FALSE 
+      AND created_at < security_admin.calculate_retention_cutoff(tenant_id, event_class)
+    );
+  ```
+  *Security Guarantee:* Because `FORCE ROW LEVEL SECURITY` is active, even the `SECURITY DEFINER` function executing as `syncpricer_admin` is physically prevented by the PostgreSQL engine from deleting records with `is_legal_hold = TRUE` or records younger than the verified policy cutoff!
+
+### 6.3 SECURITY DEFINER Trusted Function Safety
+- **Dedicated Schema:** `CREATE SCHEMA security_admin AUTHORIZATION syncpricer_admin;` with `REVOKE ALL ON SCHEMA security_admin FROM PUBLIC;`.
+- **Search Path Protection:** `SET search_path = pg_catalog, pg_temp;`. All application tables are explicitly referenced using fully qualified names (`public.audit_logs`, `security_admin.retention_policies`). Placement of `pg_temp` prevents object shadowing.
+- **Actor Attribution:** The function records:
+  - `invoking_session_user = SESSION_USER` (capturing `syncpricer_retention_worker`).
+  - `executing_security_user = CURRENT_USER` (capturing `syncpricer_admin`).
+  - `operational_worker_id = NULLIF(current_setting('app.retention_worker_id', true), '')`.
+- **Statutory Retention Cutoff Computation:** The function does not accept an arbitrary cutoff timestamp parameter from the caller. The cutoff is computed internally based on tenant policy and event class, with an absolute statutory minimum ceiling of 90 days (`NOW() - INTERVAL '90 days'`).
+- **Batch Transaction Boundaries & SKIP LOCKED:**
+  ```sql
+  WITH target_rows AS (
+    SELECT id FROM public.audit_logs
+    WHERE is_legal_hold = FALSE
+      AND created_at < security_admin.calculate_retention_cutoff(tenant_id, event_class)
+    ORDER BY created_at ASC
+    LIMIT p_batch_size
+    FOR UPDATE SKIP LOCKED
+  )
+  DELETE FROM public.audit_logs
+  WHERE id IN (SELECT id FROM target_rows);
+  ```
+  Each batch executes in an independent transaction and writes an audit event to `security_admin.audit_purge_log` before committing.
+
+---
+
+## 7. Status of Outstanding Owner Decisions
+
+Decisions A through E remain strictly **PENDING OWNER APPROVAL**:
+- **Decision A (Persistence Model):** Option A.1 (Dedicated table with RLS) vs Option A.2 (JSONB in `stores` table with atomic optimistic locking).
+- **Decision B (Default Batch Size):** 50 vs 100 vs 250 items per payload batch.
+- **Decision C (Pagination Contract):** Option C.1 (Explicit pagination enum) vs Option C.2 (Cursor-first) vs Option C.3 (Cursor-only).
+- **Decision D (Request Pacing):** Option D.1 (Sequential paced execution) vs Option D.2 (Unpaced execution) vs Option D.3 (Bounded concurrency).
+- **Decision E (Store Deletion Behavior):** Option E.1 (Cascade with audit retention) vs Option E.2 (Soft delete) vs Option E.3 (Restricted deletion).
+
+---
+
+## 8. Authoritative Mathematical Test Accounting
+
+| Metric Category | Count | Status / Verification Source |
+| :--- | :--- | :--- |
+| Baseline Executed Leaf Tests | 165 | Existing test files (`tests/unit/`, `tests/integration/`) |
+| Phase 3.2 Executed Leaf Tests | 150 | Passing in master commit `b0ec9d6` |
+| Runner Wrapper Describe Blocks | 18 | Executed structural wrappers |
+| **Current Baseline Runner Total** | **333** | **Executed & Verified in Commit `b0ec9d6`** |
+| Planned Phase 3.3 Leaf Tests (Rev 6.10) | 159 | Prospective specification across 11 files |
+| **Projected Future Total Leaf Tests** | **474** | $165 + 150 + 159 = 474$ Leaf Tests |
+| **Projected Future Runner Total** | **492** | $333 + 159 = 492$ Runner Tests |
+| Phase 3.3 Implementation Status | 0 | **NOT AUTHORIZED — Zero Code Implemented** |
+
+
+
+================================================================================
+## PART 2: PHASE 3.3 ARCHITECTURE DESIGN (REVISION 6.10)
+**Source File:** `docs/PHASE_3_3_ARCHITECTURE_DESIGN.md`
+================================================================================
+
+# SYNCPRICER: PHASE 3.3 ARCHITECTURE DESIGN (REVISION 6.10)
+## Configurable Endpoints and Outbound Payload Templates
+
+**Document Reference:** SP-ARCH-DESIGN-PHASE-3-3-REV6.10  
+**Phase:** Phase 3.3 — Configurable Endpoints and Outbound Payload Templates  
+**Revision:** 6.10  
+**Date:** November 21, 2026  
+**Target Repository:** `C:\Users\BigSam\Documents\PROJECT 001\NEW-SAAS`  
+**Reference Repository:** `C:\Users\BigSam\Documents\DEVICE-PRO` (Strictly Read-Only Reference)  
+**Execution Mode:** Pure Documentation, Architecture Correction & Verification Only  
+**Implementation Authorization:** NOT GRANTED — PLANNING ONLY  
+
+---
+
+## 1. Architectural Vision & Scope
+
+SyncPricer is an independent, multi-tenant B2B pricing and catalog synchronization SaaS. Its core value proposition is enabling merchants with custom-built ecommerce platforms (PHP, Laravel, Node.js, Next.js, Django, Spring, ASP.NET) to define flexible outbound REST endpoints and payload transformation templates without code modifications.
+
+Phase 3.3 introduces:
+1. Configurable merchant outbound API endpoints with physical TCP socket pinning.
+2. Declarative, sandboxed abstract syntax tree (AST) payload transformation templates.
+3. AES-256-GCM encrypted secret management with deterministic byte-based Additional Authenticated Data (AAD) context binding.
+4. Comprehensive 30-combination HTTP redirect security policy and Node.js mTLS connection pool isolation.
+5. Multi-tenant PostgreSQL persistence with `FORCE ROW LEVEL SECURITY` and trusted administrative retention purging.
+
+### 1.1 Non-Negotiable Engineering Guardrails
+- **Implementation Authorization:** Strictly **NOT GRANTED**. All work is documentation, architecture design, and planning only. No source code, tests, schemas, or migrations are modified or executed.
+- **Reference Project Boundary:** `C:\Users\BigSam\Documents\DEVICE-PRO` is strictly read-only reference code. It must never be touched, executed, connected to, or depended on.
+- **Custom-First Architecture:** Custom API connectors are the primary architectural focus. Shopify and WooCommerce remain optional secondary adapters.
+- **Owner Decisions Preserved:** Outstanding Owner Decisions A through E remain strictly `PENDING OWNER APPROVAL`.
+
+---
+
+## 2. Core Architectural Principles & Boundaries
+
+1. **Defense-in-Depth Network Security:** Every outbound network request validates DNS resolution, applies comprehensive IANA SSRF address filtering, pins physical IP addresses to underlying TCP sockets, and validates TLS certificates natively.
+2. **Deterministic Cryptographic Binding:** Secrets stored in the database are encrypted using AES-256-GCM. Contextual metadata (tenant ID, store ID, secret type) is bound to the ciphertext via canonical length-prefixed AAD.
+3. **Fail-Closed Execution:** Any security violation (SSRF attempt, malformed UTF-8, redirect to prohibited IP, template budget overflow, or unverified TLS identity) fails closed immediately with descriptive domain error codes.
+4. **Tenant Isolation Kernel:** Multi-tenancy is enforced at the PostgreSQL database layer via `FORCE ROW LEVEL SECURITY`. Administrative maintenance functions run under restricted `SECURITY DEFINER` boundaries with fixed search paths.
+
+---
+
+## 3. Network Transport, SSRF & Physical Socket IP Pinning
+
+### 3.1 Strict Node.js DNS Typing Contract
+Outbound HTTP requests perform pre-flight DNS resolution using `dns.promises.lookup` with `all: true`.
+- Node.js returns IP family as a numeric literal: `4` for IPv4 and `6` for IPv6 (never strings).
+- Resolver validates every resolved IP against the SSRF blocklist.
+- If any address belongs to a prohibited range, the request fails closed (`SSRF_PROHIBITED_IP`).
+
+### 3.2 Exhaustive IANA Special-Purpose Address Registry (RFC 6890)
+SSRF validation covers all special-purpose, private, and reserved ranges:
+- **IPv4:** `0.0.0.0/8`, `10.0.0.0/8`, `100.64.0.0/10` (Carrier-Grade NAT), `127.0.0.0/8` (Loopback), `169.254.0.0/16` (Link-Local & Cloud Metadata), `172.16.0.0/12`, `192.0.0.0/24`, `192.0.2.0/24`, `192.88.99.0/24`, `192.168.0.0/16`, `198.18.0.0/15`, `198.51.100.0/24`, `203.0.113.0/24`, `224.0.0.0/4` (Multicast), `240.0.0.0/4` (Reserved), `255.255.255.255/32` (Broadcast).
+- **IPv6:** `::1/128` (Loopback), `::/128` (Unspecified), `::ffff:0:0/96` (IPv4-mapped), `64:ff9b::/96` (RFC 6052 Well-Known Prefix), `64:ff9b:1::/48` (RFC 8215 Local Well-Known Prefix), `100::/64` (Discard-Only), `2001:db8::/32` (Documentation), `2002::/16` (6to4 Relay), `fc00::/7` (ULA), `fe80::/10` (Link-Local), `ff00::/8` (Multicast).
+
+### 3.3 Strict Canonical IPv4 Parsing
+The network transport strictly requires canonical dotted-decimal IPv4 representation (`d.d.d.d` where each `d` is a decimal integer $0 \le d \le 255$ without leading zeros). Alternate representations (octal `0177.0.0.1`, hexadecimal `0x7f000001`, single integer dword `2130706433`, or leading zeros `127.000.000.001`) are strictly rejected prior to DNS lookup or socket creation (`INVALID_IP_FORMAT`).
+
+### 3.4 Physical Socket IP Pinning & DNS Rebinding Defense
+To prevent Time-of-Check to Time-of-Use (TOCTOU) DNS rebinding attacks:
+1. DNS lookup resolves and validates the target hostname against SSRF rules.
+2. A single validated IP address is selected and pinned.
+3. The underlying TCP socket is created by calling `net.createConnection({ host: pinnedIp, port: targetPort })`.
+4. The `lookup` option in HTTP client options is overridden to return the pinned IP.
+5. In the `connect` event, the socket's `remoteAddress` is asserted to match the pinned IP. If a mismatch is detected, the socket is immediately destroyed (`SOCKET_IP_PINNING_MISMATCH`).
+
+### 3.5 Outbound HTTP Redirect Matrix, Body Semantics & Loop Defense (Correction B)
+SyncPricer establishes a single, deterministic, exhaustive 30-combination HTTP redirect policy matrix covering all 6 supported methods (GET, HEAD, POST, PUT, PATCH, DELETE) $\times$ 5 redirect status codes (301, 302, 303, 307, 308).
+
+#### Complete 30-Combination Redirect Matrix:
+
+| Request Method | HTTP Status | Action / Outcome | Method Transformed? | Body Handling | Security Constraints |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **GET** | 301 | Follow Redirect | No (GET $\to$ GET) | No body | Revalidate DNS/SSRF; strip credentials if cross-origin |
+| **GET** | 302 | Follow Redirect | No (GET $\to$ GET) | No body | Revalidate DNS/SSRF; strip credentials if cross-origin |
+| **GET** | 303 | Follow Redirect | No (GET $\to$ GET) | No body | Revalidate DNS/SSRF; strip credentials if cross-origin |
+| **GET** | 307 | Follow Redirect | No (GET $\to$ GET) | No body | Revalidate DNS/SSRF; strip credentials if cross-origin |
+| **GET** | 308 | Follow Redirect | No (GET $\to$ GET) | No body | Revalidate DNS/SSRF; strip credentials if cross-origin |
+| **HEAD** | 301 | Follow Redirect | No (HEAD $\to$ HEAD) | No body | Revalidate DNS/SSRF; strip credentials if cross-origin |
+| **HEAD** | 302 | Follow Redirect | No (HEAD $\to$ HEAD) | No body | Revalidate DNS/SSRF; strip credentials if cross-origin |
+| **HEAD** | 303 | Follow Redirect | **No (HEAD $\to$ HEAD)** | No body | **RFC 7231 §6.4.4: HEAD is NEVER converted to GET** |
+| **HEAD** | 307 | Follow Redirect | No (HEAD $\to$ HEAD) | No body | Revalidate DNS/SSRF; strip credentials if cross-origin |
+| **HEAD** | 308 | Follow Redirect | No (HEAD $\to$ HEAD) | No body | Revalidate DNS/SSRF; strip credentials if cross-origin |
+| **POST** | 301 | **REJECTED** | N/A | Preserved/Halted | **Strictly rejected even for bodyless POST (`REDIRECT_METHOD_CONVERSION_PROHIBITED`)** |
+| **POST** | 302 | **REJECTED** | N/A | Preserved/Halted | **Strictly rejected even for bodyless POST (`REDIRECT_METHOD_CONVERSION_PROHIBITED`)** |
+| **POST** | 303 | Follow Redirect | **Yes (POST $\to$ GET)** | **Body Discarded** | Body discarded cleanly; credentials stripped if cross-origin |
+| **POST** | 307 | Conditional | No (POST $\to$ POST) | Replay Buffered | **Same-origin: replay buffered. Cross-origin: REJECTED. Stream: Fail closed** |
+| **POST** | 308 | Conditional | No (POST $\to$ POST) | Replay Buffered | **Same-origin: replay buffered. Cross-origin: REJECTED. Stream: Fail closed** |
+| **PUT** | 301 | **REJECTED** | N/A | Preserved/Halted | **Strictly rejected (`REDIRECT_METHOD_CONVERSION_PROHIBITED`)** |
+| **PUT** | 302 | **REJECTED** | N/A | Preserved/Halted | **Strictly rejected (`REDIRECT_METHOD_CONVERSION_PROHIBITED`)** |
+| **PUT** | 303 | Follow Redirect | **Yes (PUT $\to$ GET)** | **Body Discarded** | Body discarded cleanly; credentials stripped if cross-origin |
+| **PUT** | 307 | Conditional | No (PUT $\to$ PUT) | Replay Buffered | Same-origin: replay buffered. Cross-origin: REJECTED. Stream: Fail closed |
+| **PUT** | 308 | Conditional | No (PUT $\to$ PUT) | Replay Buffered | Same-origin: replay buffered. Cross-origin: REJECTED. Stream: Fail closed |
+| **PATCH** | 301 | **REJECTED** | N/A | Preserved/Halted | **Strictly rejected (`REDIRECT_METHOD_CONVERSION_PROHIBITED`)** |
+| **PATCH** | 302 | **REJECTED** | N/A | Preserved/Halted | **Strictly rejected (`REDIRECT_METHOD_CONVERSION_PROHIBITED`)** |
+| **PATCH** | 303 | Follow Redirect | **Yes (PATCH $\to$ GET)**| **Body Discarded** | Body discarded cleanly; credentials stripped if cross-origin |
+| **PATCH** | 307 | Conditional | No (PATCH $\to$ PATCH)| Replay Buffered | Same-origin: replay buffered. Cross-origin: REJECTED. Stream: Fail closed |
+| **PATCH** | 308 | Conditional | No (PATCH $\to$ PATCH)| Replay Buffered | Same-origin: replay buffered. Cross-origin: REJECTED. Stream: Fail closed |
+| **DELETE**| 301 | **REJECTED** | N/A | Preserved/Halted | **Strictly rejected (`REDIRECT_METHOD_CONVERSION_PROHIBITED`)** |
+| **DELETE**| 302 | **REJECTED** | N/A | Preserved/Halted | **Strictly rejected (`REDIRECT_METHOD_CONVERSION_PROHIBITED`)** |
+| **DELETE**| 303 | Follow Redirect | **Yes (DELETE $\to$ GET)**| **Body Discarded** | Body discarded cleanly; credentials stripped if cross-origin |
+| **DELETE**| 307 | Conditional | No (DELETE $\to$ DELETE)| Replay Buffered | Same-origin: replay buffered. Cross-origin: REJECTED. Stream: Fail closed |
+| **DELETE**| 308 | Conditional | No (DELETE $\to$ DELETE)| Replay Buffered | Same-origin: replay buffered. Cross-origin: REJECTED. Stream: Fail closed |
+
+#### Request Body Replayability Classification:
+1. **No Body:** Cleanly redirected without body handling.
+2. **Immutable Buffered Body (`Buffer` / `Uint8Array`):** Replayed on same-origin redirects under 307/308. Replaying across origins is strictly prohibited (`CROSS_ORIGIN_BODY_REDIRECT_PROHIBITED`). Discarded cleanly on 303 conversion to GET.
+3. **Replayable Stream:** Stream factory instantiated on demand; previous stream destroyed cleanly via `stream.destroy()`. Same-origin only.
+4. **Non-Replayable Stream (`stream.Readable`):** Once consumed or partially read, cannot be rewound. Under 307/308, the client fails closed immediately (`STREAM_BODY_NOT_REPLAYABLE`) and destroys the stream to release resources.
+
+#### Cross-Origin Security & Credential Stripping:
+- **Origin Definition:** Complete security tuple `(protocol, hostname, port)`. Any difference in scheme, host, or effective port constitutes cross-origin.
+- **Hop Revalidation:** Target URL parsed, DNS resolved with strict typing, SSRF checked against all IANA ranges, and IP pinned to socket.
+- **Credential Stripping:** On any cross-origin redirect hop, the client unconditionally strips:
+  - `Authorization` and `Proxy-Authorization` headers.
+  - `Cookie` headers.
+  - Custom API key headers (`X-API-Key`, `ApiKey`, etc.).
+  - Merchant-configured secret headers.
+  - Basic authentication embedded in URL credentials (`https://user:pass@host`).
+- **mTLS Redirect Coherence:**
+  - **Strict Default:** If client certificate authentication (`cert`, `key`, `pfx`, `passphrase`) is configured, cross-origin redirects are **STRICTLY REJECTED** (`CROSS_ORIGIN_MTLS_REDIRECT_PROHIBITED`).
+  - **Merchant Override Setting:** ONLY if explicitly configured by the merchant via `allowCrossOriginMtlsStrip: true`:
+    - The client identity credentials (`cert`, `key`, `pfx`, `passphrase`) are stripped.
+    - Server trust settings (`ca`, `rejectUnauthorized: true`) are retained.
+    - A fresh, isolated connection is initiated without client certificates.
+- **Redirect Limits & Loop Defense:** Maximum 5 hops ceiling (`MAX_REDIRECTS_EXCEEDED`); circular redirect detection via visited URL set (`REDIRECT_LOOP_DETECTED`).
+
+### 3.6 mTLS Connection Pool Isolation & Server Certificate Security (Correction D)
+To guarantee strict isolation across tenant identities and endpoints:
+- **Comprehensive Pool Isolation Key:** Sockets in `https.Agent` connection pools are keyed by:
+  `${protocol}://${hostname}:${port}:${pinnedIp}:${storeId}:${tlsIdentityHash}:${caTrustHash}:${tlsPolicyVersion}`
+  - `tlsIdentityHash`: Safe, non-reversible SHA-256 fingerprint:
+    - PEM mode: `SHA256(cert_pem + "\n" + key_pem)`
+    - PFX mode: `SHA256(pfx_binary + "\n" + passphrase)`
+    - No client certificate: `'none'`
+    - **Raw private keys, passwords, or certificate material NEVER appear in pool keys, logs, APM traces, or error strings.**
+  - `caTrustHash`: Safe SHA-256 fingerprint of custom CA bundle (`SHA256(custom_ca_pem)`), or `'system'`.
+  - `tlsPolicyVersion`: Monotonically increasing generation number tracking certificate rotations.
+- **Zero-Leakage TLS Session Isolation:**
+  - `maxCachedSessions: 0` is hardcoded on all `https.Agent` instances.
+  - TLS session tickets and Session IDs are isolated per connection tuple.
+  - Upon certificate rotation or store configuration deactivation, all active sockets in the corresponding pool entry are destroyed via `socket.destroy()` and removed from cache.
+- **Strict Server Certificate Validation:**
+  - `rejectUnauthorized: true` is immutable and cannot be disabled by merchant configuration.
+  - Customer-supplied JavaScript for `checkServerIdentity` is **STRICTLY PROHIBITED** (only standard RFC 6125 native hostname verification is executed).
+
+### 3.7 Universal HTTPS Enforcement Across All Environments
+Outbound requests unconditionally require the `https:` protocol across all production, staging, and development environments. Plaintext `http:`, `file:`, `ftp:`, and `gopher:` protocols are rejected at validation time (`UNSUPPORTED_PROTOCOL`). Isolated unit tests mock network sockets directly and do not enable plaintext network transport.
+
+### 3.8 Precise HTTP Timeout and Request Deadline Contract
+- **Connect Timeout:** 5,000ms. Sockets failing to establish TCP/TLS connection within 5s are aborted.
+- **Response Timeout (TTFB):** 15,000ms. Aborted if server does not return initial response headers within 15s.
+- **Idle Socket Timeout:** 30,000ms. Sockets idle for >30s are pruned from pools.
+- **Total Request Deadline:** 60,000ms. Hard absolute timeout for entire request-response lifecycle including all redirect hops.
+
+### 3.9 Payload & Streaming Buffer Limits
+- Maximum single item outbound payload size: 64 KB (UTF-8 bytes).
+- Maximum batch outbound payload size: 4 MB (UTF-8 bytes).
+- Maximum inbound response streaming buffer ceiling: 10 MB. Inbound response streams exceeding 10 MB are aborted immediately (`RESPONSE_BODY_SIZE_EXCEEDED`).
+
+---
+
+## 4. URL Template Resolver & Declarative AST Payload Engine
+
+### 4.1 URL Template Resolver & Secret Substitution
+Endpoint URLs support path parameter substitution:
+- Syntax: `https://api.merchant.com/v1/products/{store_id}/{product_id}`
+- URL path variables are strictly validated against an approved allowlist of merchant context identifiers.
+- Header and query parameter secrets (`{{ secrets.API_KEY }}`) are resolved from encrypted vault storage immediately prior to request dispatch and redacted from all logging boundaries.
+
+### 4.2 Pure AST Outbound Payload Template Engine with Execution Budget
+To prevent Remote Code Execution (RCE) and prototype pollution vulnerabilities:
+- Outbound payload transformations are parsed into an Abstract Syntax Tree (AST) using a restricted, pure Liquid-like grammar.
+- **Safety Invariants:**
+  - Dynamic code evaluation primitives (`eval`, `Function`, `vm`, `require`) are physically excluded from the runtime.
+  - Object prototype pollution is prevented by validating property access against an object allowlist and blocking access to `__proto__`, `constructor`, and `prototype`.
+  - **Execution Budgets:** Maximum AST depth $le 5$, maximum node visit count $le 1,000$, maximum output buffer size $le 64$ KB.
+
+---
+
+## 5. Secret Vault Cryptographic Contract, Nonce Lifecycle & Multi-Boundary Redaction
+
+### 5.1 AES-256-GCM Nonce Management & Invocation Limits
+- **Algorithm:** AES-256-GCM authenticated encryption.
+- **Nonce Specification:** 96-bit (12-byte) initialization vectors generated using cryptographically secure random bytes (`crypto.randomBytes(12)`).
+- **NIST SP 800-38D Conformance & Invocation Limit:** To eliminate birthday bound collision risk ($2^{-32}$ collision probability at $2^{32}$ invocations under random IVs), SyncPricer establishes a strict limit of $2^{20}$ (1,048,576) encryption operations per key version. An atomic distributed accounting protocol tracks invocations; reaching the threshold triggers mandatory automated key rotation.
+
+### 5.2 Deterministic Byte-Based AAD Parser Contract (Correction C)
+To prevent cross-tenant secret substitution, ciphertext transposition, and ambiguous string parsing:
+- **Format:** `AADv1:<eLen>:<envelopeVersion>:<kLen>:<keyVersion>:<tLen>:<tenantId>:<sLen>:<storeId>:<stLen>:<secretType>`
+- **Length Counting:** Field length prefixes count exact UTF-8 byte lengths calculated via `Buffer.byteLength(val, 'utf8')`, NOT character counts.
+- **Null Representation:** If `storeId` is null, the length prefix is serialized as `-1` with no trailing colon for that field (e.g. `...:36:tenant-uuid:-1:stLen:...`), occupying 0 value bytes.
+- **Strict UTF-8 Validation:** Parser decodes bytes with strict error checking. Overlong encodings, surrogate halves, invalid continuation bytes, and embedded nulls (`0x00`) are rejected (`MALFORMED_UTF8_AAD`).
+- **Domain Constraints:**
+  - `envelopeVersion`: Exactly `'v1'`.
+  - `keyVersion`: Decimal integer string $ge 1$ without leading zeros.
+  - `tenantId`: Canonical lowercase UUIDv4 format (36 bytes).
+  - `storeId`: Null or canonical lowercase UUIDv4 format (36 bytes).
+  - `secretType`: Must belong to allowlist (`'API_KEY'`, `'BEARER_TOKEN'`, `'BASIC_AUTH_PASSWORD'`, `'OAUTH2_CLIENT_SECRET'`, `'CUSTOM_HEADER'`, `'MTLS_CLIENT_KEY'`, `'MTLS_PFX_PASSPHRASE'`).
+- **Canonical Round-Trip Contract:** `serialize(parse(serialize(x))) === serialize(x)` byte-for-byte. Any extra trailing bytes or non-canonical encodings are rejected (`TRAILING_DATA_IN_AAD`).
+- **Preserved Test Vectors:** All four recalculated test vectors are preserved intact:
+  - Vector 1 (API key, store non-null, 104 bytes, SHA-256: `94a718a70904a08f50444318c86d88f9185a8a18fa10b9ef4be01e712399dfeb`)
+  - Vector 2 (OAuth2 secret, store non-null, 110 bytes, SHA-256: `3d834b6bb088be30ea45ba916c84c17b70cf27329598aeb649841f3918a36fa2`)
+  - Vector 3 (Bearer token, store NULL, 75 bytes, SHA-256: `3928d9b932be4300e84ef2a233633d779fdfcb63945c7e1bc3a8a927fa10b372`)
+  - Vector 4 (Custom header, multibyte UTF-8, 117 bytes, SHA-256: `2b8ce5f661ea06ebbe8ec4e7ebcae9ebc7fa093c837517c5b6ae06fe1d45c85d`)
+
+### 5.3 Multi-Boundary Secret Redaction Contract
+Secrets are redacted across four operational boundaries:
+1. **Management API:** Secret values returned as masked sentinels (`"********"`) in GET/LIST responses.
+2. **Application Logs:** Structured JSON logger automatically redacts configured secret keys, `Authorization` headers, and URL query credentials.
+3. **APM Traces:** Distributed tracer spans sanitize HTTP request headers and payload bodies before export.
+4. **Error Payloads:** Error responses strip connection URIs and credentials before returning to API clients.
+
+---
+
+## 6. Financial Confidentiality & Storefront DTO Constraints
+
+To eliminate commercial leakage risks:
+- Outbound product DTOs restrict fields to an approved 15-field commercial allowlist (`id`, `sku`, `title`, `description`, `price`, `compareAtPrice`, `currency`, `inventory`, `status`, `barcode`, `weight`, `weightUnit`, `images`, `specifications`, `customFields`).
+- Sensitive cost fields (`cost`, `margin`, `wholesalePrice`, `supplierId`, `markup`) are recursively purged from payload contexts prior to template evaluation.
+- `specifications` and `customFields` are validated to contain only flat primitive key-value pairs (strings, numbers, booleans); nested objects and arrays are rejected (`NESTED_SPECIFICATION_REJECTED`).
+
+---
+
+## 7. Pagination Extraction & Strategy Selection (Provisional)
+
+SyncPricer accommodates diverse custom ecommerce pagination architectures. Pending Owner Decision C, the architecture specifies three provisional models:
+- **Option C.1 (Explicit Pagination Enum):** Configurable strategies (`CURSOR`, `OFFSET_LIMIT`, `PAGE_NUMBER`, `LINK_HEADER`).
+- **Option C.2 (Cursor-First Hybrid):** Defaults to cursor pagination with legacy fallback.
+- **Option C.3 (Cursor-Only Contract):** Enforces strict opaque cursor pagination.
+- **Deterministic Operational Rules:**
+  - Cursor extraction supports JSONPath (`$.pagination.next_cursor`) and HTTP Link header (`rel="next"`).
+  - Terminal conditions: empty cursor, cursor repeating previous value (cycle detection), empty results array, or HTTP 404/204 status.
+  - Maximum pagination iteration ceiling: 10,000 pages per sync job.
+
+---
+
+## 8. Comprehensive PostgreSQL Security Model, FORCE RLS & Retention Purge (Correction A)
+
+### 8.1 Role and Privilege Model
+To eliminate RLS bypass vulnerabilities and establish complete separation of duties:
+1. **Application Role (`syncpricer_app`):**
+   - `LOGIN: true`, `SUPERUSER: false`, `BYPASSRLS: false`.
+   - Table ownership: None.
+   - Privileges: `USAGE` on `public`. `SELECT`, `INSERT`, `UPDATE` on `public.store_endpoint_configurations`. `SELECT`, `INSERT` on `public.audit_logs`.
+   - Direct Delete: `REVOKE DELETE ON TABLE public.audit_logs FROM syncpricer_app;`
+   - Access to `security_admin`: Strictly `REVOKE ALL`.
+2. **Retention Worker Role (`syncpricer_retention_worker`):**
+   - `LOGIN: true`, `SUPERUSER: false`, `BYPASSRLS: false`.
+   - Table ownership: None.
+   - Privileges: `USAGE` on `security_admin`.
+   - Direct Table Access: Zero direct `SELECT`, `INSERT`, `UPDATE`, or `DELETE` grants on `public.audit_logs` or `public.store_endpoint_configurations`.
+   - Execution Grant: `GRANT EXECUTE ON FUNCTION security_admin.purge_expired_audit_logs(INTEGER) TO syncpricer_retention_worker;`
+3. **Admin / Migration Role (`syncpricer_admin`):**
+   - `NOLOGIN: true` (or restricted migration administrative role), `SUPERUSER: false`, `BYPASSRLS: false`.
+   - Table ownership: Owner of `public.store_endpoint_configurations`, `public.audit_logs`, and `security_admin` schema objects.
+
+### 8.2 FORCE RLS and Policy Enforcement
+Under PostgreSQL, setting `FORCE ROW LEVEL SECURITY` ensures that even table owners are subject to RLS policies.
+- `ALTER TABLE public.store_endpoint_configurations ENABLE ROW LEVEL SECURITY;`
+- `ALTER TABLE public.store_endpoint_configurations FORCE ROW LEVEL SECURITY;`
+- `ALTER TABLE public.audit_logs ENABLE ROW LEVEL SECURITY;`
+- `ALTER TABLE public.audit_logs FORCE ROW LEVEL SECURITY;`
+- **Application Isolation Policy on Audit Logs:**
+  ```sql
+  CREATE POLICY audit_tenant_isolation_select ON public.audit_logs
+    FOR SELECT TO syncpricer_app
+    USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::UUID);
+
+  CREATE POLICY audit_tenant_isolation_insert ON public.audit_logs
+    FOR INSERT TO syncpricer_app
+    WITH CHECK (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::UUID);
+  ```
+- **Retention Purge Policy on Audit Logs:**
+  ```sql
+  CREATE POLICY audit_retention_purge_delete ON public.audit_logs
+    FOR DELETE TO syncpricer_admin
+    USING (
+      is_legal_hold = FALSE 
+      AND created_at < security_admin.calculate_retention_cutoff(tenant_id, event_class)
+    );
+  ```
+  *Security Guarantee:* Because `FORCE ROW LEVEL SECURITY` is active, even the `SECURITY DEFINER` function executing as `syncpricer_admin` is physically prevented by the PostgreSQL engine from deleting records with `is_legal_hold = TRUE` or records younger than the verified policy cutoff!
+
+### 8.3 SECURITY DEFINER Trusted Function Safety
+- **Dedicated Schema:** `CREATE SCHEMA security_admin AUTHORIZATION syncpricer_admin;` with `REVOKE ALL ON SCHEMA security_admin FROM PUBLIC;`.
+- **Search Path Protection:** `SET search_path = pg_catalog, pg_temp;`. All application tables are explicitly referenced using fully qualified names (`public.audit_logs`, `security_admin.retention_policies`). Placement of `pg_temp` prevents object shadowing.
+- **Actor Attribution:** The function records:
+  - `invoking_session_user = SESSION_USER` (capturing `syncpricer_retention_worker`).
+  - `executing_security_user = CURRENT_USER` (capturing `syncpricer_admin`).
+  - `operational_worker_id = NULLIF(current_setting('app.retention_worker_id', true), '')`.
+- **Statutory Retention Cutoff Computation:** The function does not accept an arbitrary cutoff timestamp parameter from the caller. The cutoff is computed internally based on tenant policy and event class, with an absolute statutory minimum ceiling of 90 days (`NOW() - INTERVAL '90 days'`).
+- **Batch Transaction Boundaries & SKIP LOCKED:**
+  ```sql
+  WITH target_rows AS (
+    SELECT id FROM public.audit_logs
+    WHERE is_legal_hold = FALSE
+      AND created_at < security_admin.calculate_retention_cutoff(tenant_id, event_class)
+    ORDER BY created_at ASC
+    LIMIT p_batch_size
+    FOR UPDATE SKIP LOCKED
+  )
+  DELETE FROM public.audit_logs
+  WHERE id IN (SELECT id FROM target_rows);
+  ```
+  Each batch executes in an independent transaction and writes an audit event to `security_admin.audit_purge_log` before committing.
+
+### 8.4 Database Roles, Transaction Context & Pool Client Disposal
+- **Tenant Context:** Application transactions set local session context: `SET LOCAL app.current_tenant_id = 'tenant-uuid';`.
+- **Connection Cleanliness:** Upon return to the pool, clients execute `DISCARD ALL` or `RESET ALL`. In the event of transaction errors, connections are destroyed via `client.release(err)` rather than returned dirty.
+
+### 8.5 Decision A Persistence Alternatives & Security Parity
+- **Option A.1 (Dedicated Table with RLS):** `store_endpoint_configurations` table with explicit tenant RLS and foreign keys.
+- **Option A.2 (JSONB Column in `stores` Table):** Endpoint configuration stored in `stores.endpoint_config` with atomic optimistic locking (`version = version + 1`).
+- Both options enforce identical security parity: tenant isolation, encrypted secret storage with AAD, and complete audit logging.
+
+### 8.6 Decision A $\times$ Decision E Interaction Matrix
+- **Option A.1 $\times$ Option E.1:** Store deletion cascades to `store_endpoint_configurations`; audit log preserved with `store_id = NULL`.
+- **Option A.1 $\times$ Option E.2:** Soft delete sets `deleted_at`; configuration deactivated; audit log preserved.
+- **Option A.1 $\times$ Option E.3:** Restricted delete rejected if configurations exist.
+- **Option A.2 $\times$ Option E.1:** Store deletion deletes row containing JSONB; audit log preserved with `store_id = NULL`.
+- **Option A.2 $\times$ Option E.2:** Soft delete flags store row as deleted.
+- **Option A.2 $\times$ Option E.3:** Restricted delete rejected if JSONB configuration is active.
+
+---
+
+## 9. Formal Architectural Decision Records (ADRs)
+
+- **ADR-3.3-01: Pure AST Outbound Template Engine:** Replaced dynamic template engines with sandboxed Liquid AST evaluator with depth/node budgets.
+- **ADR-3.3-02: Strict Node.js DNS Typing & IANA RFC 6890 SSRF Engine:** Implemented pre-flight DNS with numeric family typing and socket IP pinning.
+- **ADR-3.3-03: AES-256-GCM Deterministic AAD Context Binding:** Replaced ad-hoc concatenation with length-prefixed UTF-8 byte serialization and strict parser domain validation.
+- **ADR-3.3-04: Nonce Collision Control & Distributed Accounting:** Enforced NIST SP 800-38D limit of $2^{20}$ encryption operations per key version.
+- **ADR-3.3-05: Exhaustive 30-Combination HTTP Redirect Policy:** Established deterministic method, body replayability, credential stripping, and mTLS cross-origin redirect prohibition.
+- **ADR-3.3-06: mTLS Connection Pool Isolation & Server Certificate Security:** Keyed `https.Agent` pools by full identity fingerprint tuple and prohibited customer JavaScript certificate validation overrides.
+- **ADR-3.3-07: PostgreSQL FORCE RLS & Administrative Retention Purge:** Implemented `FORCE ROW LEVEL SECURITY` with dedicated `security_admin` schema, `SECURITY DEFINER` function with fixed search path, caller attribution, and `SKIP LOCKED` batching.
+
+---
+
+## 10. Owner Decision Register (Section 5)
+
+All five strategic architectural decisions remain strictly **PENDING OWNER APPROVAL**:
+- **Decision A (Persistence Model):** Option A.1 (Dedicated table) vs Option A.2 (JSONB column).
+- **Decision B (Default Batch Size):** 50 vs 100 vs 250 items.
+- **Decision C (Pagination Contract):** Option C.1 (Explicit enum) vs Option C.2 (Cursor-first) vs Option C.3 (Cursor-only).
+- **Decision D (Request Pacing):** Option D.1 (Sequential paced) vs Option D.2 (Unpaced) vs Option D.3 (Bounded concurrency).
+- **Decision E (Store Deletion Behavior):** Option E.1 (Cascade with audit retention) vs Option E.2 (Soft delete) vs Option E.3 (Restricted delete).
+
+---
+
+## 11. Authoritative Mathematical Test Accounting
+
+| Metric Category | Count | Status / Verification Source |
+| :--- | :--- | :--- |
+| Baseline Executed Leaf Tests | 165 | Existing test files (`tests/unit/`, `tests/integration/`) |
+| Phase 3.2 Executed Leaf Tests | 150 | Passing in master commit `b0ec9d6` |
+| Runner Wrapper Describe Blocks | 18 | Executed structural wrappers |
+| **Current Baseline Runner Total** | **333** | **Executed & Verified in Commit `b0ec9d6`** |
+| Planned Phase 3.3 Leaf Tests (Rev 6.10) | 159 | Prospective specification across 11 files |
+| **Projected Future Total Leaf Tests** | **474** | $165 + 150 + 159 = 474$ Leaf Tests |
+| **Projected Future Runner Total** | **492** | $333 + 159 = 492$ Runner Tests |
+| Phase 3.3 Implementation Status | 0 | **NOT AUTHORIZED — Zero Code Implemented** |
+
+
+
+================================================================================
+## PART 3: PHASE 3.3 IMPLEMENTATION PLAN (REVISION 6.10)
+**Source File:** `docs/PHASE_3_3_IMPLEMENTATION_PLAN.md`
+================================================================================
+
+# SYNCPRICER: PHASE 3.3 IMPLEMENTATION PLAN (REVISION 6.10)
+## Configurable Endpoints and Outbound Payload Templates
+
+**Document Reference:** SP-IMPL-PLAN-PHASE-3-3-REV6.10  
+**Phase:** Phase 3.3 — Configurable Endpoints and Outbound Payload Templates  
+**Revision:** 6.10  
+**Date:** November 21, 2026  
+**Target Repository:** `C:\Users\BigSam\Documents\PROJECT 001\NEW-SAAS`  
+**Reference Repository:** `C:\Users\BigSam\Documents\DEVICE-PRO` (Strictly Read-Only Reference)  
+**Execution Mode:** Pure Documentation, Architecture Correction & Verification Only  
+**Implementation Authorization:** NOT GRANTED — PLANNING ONLY  
+
+---
+
+## 1. Executive Summary & Implementation Objectives
+
+This document establishes the authoritative implementation specification, file inventory, test catalog, and execution roadmap for **SyncPricer Phase 3.3 Revision 6.10**.
+
+### 1.1 Non-Negotiable Implementation Constraints
+- **Zero Implementation Authorization:** Implementation authorization remains **NOT GRANTED**. No production code, tests, schemas, migrations, or dependencies are modified or executed.
+- **Reference Project Boundary:** `C:\Users\BigSam\Documents\DEVICE-PRO` is strictly read-only.
+- **Neutralization of Owner Decisions in Test Plan (Correction E):** Tests in the 159-test catalog are explicitly bifurcated into **Universal Tests** (invariants that hold across all architectural choices) and **Conditional Tests** (tagged to specific Owner Decisions A through E).
+- **Comprehensive Technical Governance:** All Phase 3.3 components adhere to the corrected Revision 6.10 specifications:
+  - PostgreSQL retention purge under `FORCE ROW LEVEL SECURITY` (Correction A).
+  - Exhaustive 30-combination HTTP redirect policy matrix and request body replayability rules (Correction B).
+  - Deterministic byte-based AAD parser contract and canonical round-trip validation (Correction C).
+  - Node.js mTLS connection pool isolation with safe identity fingerprinting and strict certificate validation (Correction D).
+
+---
+
+## 2. File-by-File Inventory & Architectural Placement
+
+### 2.1 Planned Source Files to be Created (Pending Implementation Authorization)
+1. `packages/connectors/src/custom/endpoint-config-validator.ts`: Validates merchant endpoint configurations, URL formats, allowlisted methods, and headers.
+2. `packages/connectors/src/network/ssrf-dns-resolver.ts`: Hardened pre-flight DNS resolver with strict numeric family typing (`all: true`), full RFC 6890 / 6052 / 8215 address blocking, and socket IP pinning.
+3. `packages/connectors/src/template/pure-ast-template-engine.ts`: Sandboxed Liquid AST template parser and evaluator with depth, node, and size execution budgets.
+4. `packages/connectors/src/custom/response-envelope-parser.ts`: Extracts product items, status codes, and error messages from custom API responses.
+5. `packages/connectors/src/custom/pagination-handler.ts`: Implements cursor, offset, and link header pagination extraction rules.
+6. `packages/connectors/src/security/secret-vault-crypto.ts`: AES-256-GCM authenticated encryption engine with deterministic byte-based AAD context binding and atomic usage accounting.
+7. `packages/connectors/src/network/http-transport.ts`: Hardened HTTP client implementing the 30-combination redirect matrix, body replayability classification, credential stripping, and mTLS connection pooling.
+8. `packages/connectors/src/custom/custom-api-connector.ts`: Main connector orchestrating URL resolution, template transformation, transport dispatch, and response extraction.
+9. `packages/database/src/migrations/004_store_endpoint_configurations.sql`: Database schema migration defining tables, `FORCE ROW LEVEL SECURITY` policies, and `security_admin.purge_expired_audit_logs` function.
+10. `apps/api/src/routes/custom-endpoints.ts`: Fastify management REST API endpoints for configuring and testing custom store endpoints.
+
+### 2.2 Planned Test Suite Files (Exactly 11 Files, 159 Planned Leaf Tests)
+1. `tests/unit/custom/endpoint-config-validator.test.ts` (12 Leaf Tests: `VAL-01..12`)
+2. `tests/unit/network/ssrf-dns-resolver.test.ts` (15 Leaf Tests: `SSRF-01..15`)
+3. `tests/unit/template/pure-ast-template-engine.test.ts` (12 Leaf Tests: `TMPL-01..12`)
+4. `tests/unit/custom/response-envelope-parser.test.ts` (10 Leaf Tests: `RESP-01..10`)
+5. `tests/unit/custom/pagination-handler.test.ts` (10 Leaf Tests: `PAG-01..10`)
+6. `tests/unit/security/secret-vault-crypto.test.ts` (16 Leaf Tests: `SEC-SUB-01..16`)
+7. `tests/unit/network/http-transport.test.ts` (20 Leaf Tests: `HTTP-01..20`)
+8. `tests/integration/custom/custom-api-connector.test.ts` (12 Leaf Tests: `CONN-01..12`)
+9. `tests/integration/security/outbound-security.test.ts` (24 Leaf Tests: `SEC-TCP-01..24`)
+10. `tests/integration/database/database-concurrency.test.ts` (18 Leaf Tests: `DB-CONC-01..18`)
+11. `tests/integration/api/management-api-endpoints.test.ts` (10 Leaf Tests: `API-01..10`)
+
+---
+
+## 3. Test Inventory Modernization & Migration Traceability
+
+The Phase 3.3 test catalog modernizes legacy test concepts into hardened, deterministic verification units:
+- Replaced third-party Liquid template tests with pure AST security budget evaluations.
+- Replaced standard DNS resolution tests with strict Node.js numeric typing, IPv6 translation unmapping, and socket IP pinning tests.
+- Replaced ad-hoc secret encryption tests with deterministic byte-based AAD parsing, canonical round-trip validation, and $2^{20}$ invocation ceiling accounting.
+- Replaced loose redirect following with an exhaustive 30-combination redirect matrix, body classification enforcement, and mTLS cross-origin redirect prohibition.
+- Replaced generic RLS tests with PostgreSQL `FORCE ROW LEVEL SECURITY` tenant isolation and trusted `SECURITY DEFINER` retention purging.
+
+---
+
+## 4. Complete 159 Test Identifier Traceability Matrix
+
+| Test ID | Requirement | Test Objective | Preconditions | Expected Result | Decision Dependency | Security Class |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| **VAL-01** | AC-3.3-01 | Validate well-formed HTTPS endpoint URL | Valid URL string | Validation succeeds | Universal | Input Validation |
+| **VAL-02** | AC-3.3-01 | Enforce universal HTTPS scheme requirement | URL with `http:` scheme | Rejects with `UNSUPPORTED_PROTOCOL` | Universal | Transport Security |
+| **VAL-03** | AC-3.3-01 | Reject dangerous non-HTTP schemes | URLs with `ftp:`, `file:`, `gopher:` | Rejects with `UNSUPPORTED_PROTOCOL` | Universal | Transport Security |
+| **VAL-04** | AC-3.3-01 | Parameterized path traversal rejection (5 cases)| Traversal payloads (`../`, `..\`, null bytes)| Rejects with `PATH_TRAVERSAL_DETECTED` | Universal | Input Validation |
+| **VAL-05** | AC-3.3-01 | Validate HTTP method against allowlist | GET, HEAD, POST, PUT, PATCH, DELETE | Valid methods accepted; others rejected | Universal | API Contract |
+| **VAL-06** | AC-3.3-01 | Validate timeout and retry bounds | Config with timeouts and retries | Validates connect $le 10s$, response $le 30s$ | Universal | Reliability |
+| **VAL-07** | AC-3.3-06 | Validate outbound DTO fields against 15 allowlist| DTO containing standard fields | Validates fields conform to allowlist | Universal | Financial Security |
+| **VAL-08** | AC-3.3-06 | Recursive purge of prohibited cost fields | Payload with `cost`, `margin`, `wholesale` | Prohibited fields recursively stripped | Universal | Commercial Privacy |
+| **VAL-09** | AC-3.3-06 | Reject nested objects in specifications | Spec with nested object/array | Rejects with `NESTED_SPECIFICATION_REJECTED`| Universal | Data Integrity |
+| **VAL-10** | AC-3.3-07 | Enforce maximum payload size bounds | Payloads exceeding 64KB/4MB limits | Rejects with `PAYLOAD_SIZE_EXCEEDED` | Universal | Resource Protection |
+| **VAL-11** | AC-3.3-05 | Validate pagination configuration schema | Pagination config object | Validates strategy-specific schema | Universal | API Contract |
+| **VAL-12** | AC-3.3-04 | Validate response envelope config schema | Envelope config object | Validates path and status code mappings | Universal | API Contract |
+| **SSRF-01**| AC-3.3-15 | Reject IPv4 loopback address range | Resolves to `127.0.0.1`–`127.255.255.254` | Rejects with `SSRF_PROHIBITED_IP` | Universal | Network Security |
+| **SSRF-02**| AC-3.3-15 | Reject RFC 1918 private IPv4 ranges | Resolves to `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`| Rejects with `SSRF_PROHIBITED_IP` | Universal | Network Security |
+| **SSRF-03**| AC-3.3-15 | Reject IPv4 link-local & cloud metadata | Resolves to `169.254.169.254` | Rejects with `SSRF_PROHIBITED_IP` | Universal | Cloud Security |
+| **SSRF-04**| AC-3.3-15 | Reject IPv4 Carrier-Grade NAT range | Resolves to `100.64.0.0/10` | Rejects with `SSRF_PROHIBITED_IP` | Universal | Network Security |
+| **SSRF-05**| AC-3.3-15 | Reject IPv4 documentation and multicast ranges | Resolves to `192.0.2.0/24`, `224.0.0.0/4` | Rejects with `SSRF_PROHIBITED_IP` | Universal | Network Security |
+| **SSRF-06**| AC-3.3-15 | Reject IPv4 unspecified "this host" address | Resolves to `0.0.0.0/8` | Rejects with `SSRF_PROHIBITED_IP` | Universal | Network Security |
+| **SSRF-07**| AC-3.3-15 | Reject IPv6 loopback and unspecified addresses | Resolves to `::1/128` or `::/128` | Rejects with `SSRF_PROHIBITED_IP` | Universal | Network Security |
+| **SSRF-08**| AC-3.3-15 | Reject IPv6 Unique Local Addresses (ULA) | Resolves to `fc00::/7` | Rejects with `SSRF_PROHIBITED_IP` | Universal | Network Security |
+| **SSRF-09**| AC-3.3-15 | Reject IPv6 link-local unicast addresses | Resolves to `fe80::/10` | Rejects with `SSRF_PROHIBITED_IP` | Universal | Network Security |
+| **SSRF-10**| AC-3.3-15 | Reject IPv6 documentation and multicast ranges | Resolves to `2001:db8::/32`, `ff00::/8` | Rejects with `SSRF_PROHIBITED_IP` | Universal | Network Security |
+| **SSRF-11**| AC-3.3-15 | Unmap IPv4-mapped IPv6 and enforce IPv4 rules | Resolves to `::ffff:10.0.0.1` | Unmaps to `10.0.0.1` and rejects | Universal | Network Security |
+| **SSRF-12**| AC-3.3-15 | Extract IPv4 from RFC 6052 Well-Known Prefix | Resolves to `64:ff9b::192.168.1.1` | Extracts IPv4 and rejects | Universal | Network Security |
+| **SSRF-13**| AC-3.3-15 | Extract IPv4 from RFC 8215 Local WKP | Resolves to `64:ff9b:1::a00:1` | Extracts `10.0.0.1` and rejects | Universal | Network Security |
+| **SSRF-14**| AC-3.3-15 | Reject non-canonical IPv4 representations | Octal (`0177.0.0.1`), hex, dword, zeros | Rejects with `INVALID_IP_FORMAT` | Universal | Input Validation |
+| **SSRF-15**| AC-3.3-15 | Deterministic mixed DNS answer evaluation | DNS returns both public and private IPs | Fails closed on any prohibited IP | Universal | Network Security |
+| **TMPL-01**| AC-3.3-02 | Evaluate simple variable interpolation | Template `{{ product.title }}` | Replaces with product title string | Universal | Template Engine |
+| **TMPL-02**| AC-3.3-02 | Evaluate nested object property navigation | Template `{{ product.specifications.color }}`| Replaces with nested value | Universal | Template Engine |
+| **TMPL-03**| AC-3.3-02 | Evaluate array indexing and iteration | Template with `{% for img in product.images %}`| Renders repeated elements | Universal | Template Engine |
+| **TMPL-04**| AC-3.3-02 | Evaluate conditional branching logic | Template with `{% if product.inventory > 0 %}`| Evaluates condition correctly | Universal | Template Engine |
+| **TMPL-05**| AC-3.3-02 | Evaluate supported standard filter functions | Filters `round`, `upcase`, `strip`, `default` | Applies formatting filters | Universal | Template Engine |
+| **TMPL-06**| AC-3.3-02 | Enforce maximum AST depth budget limit ($le 5$) | Template with nesting depth $> 5$ | Rejects with `EXECUTION_BUDGET_EXCEEDED` | Universal | Security Budget |
+| **TMPL-07**| AC-3.3-02 | Prototype pollution defense | Template accessing `__proto__` or `constructor`| Access blocked; throws security error | Universal | Security Invariant |
+| **TMPL-08**| AC-3.3-02 | Enforce maximum node visit budget ($le 1000$) | Loop visiting $> 1000$ AST nodes | Aborts with `EXECUTION_BUDGET_EXCEEDED` | Universal | Denial of Service |
+| **TMPL-09**| AC-3.3-02 | Enforce serialized template output byte size | Rendered output exceeding 64KB | Rejects with `PAYLOAD_SIZE_EXCEEDED` | Universal | Resource Protection |
+| **TMPL-10**| AC-3.3-02 | UTF-8 multi-byte character byte counting | Template with emojis / multi-byte UTF-8 | Accurately calculates byte length | Universal | Data Integrity |
+| **TMPL-11**| AC-3.3-02 | Disallow arbitrary code execution primitives | Evaluator inspects execution sandbox | Asserts no `eval`, `Function`, or `vm` | Universal | RCE Prevention |
+| **TMPL-12**| AC-3.3-02 | Parse error handling with line/column reporting | Template with syntax error | Throws structured parse error with location| Universal | Usability |
+| **RESP-01**| AC-3.3-04 | Extract product list from JSON root array | Response payload `[{ "id": 1 }]` | Extracts items array | Universal | Response Parsing |
+| **RESP-02**| AC-3.3-04 | Extract product list via nested JSONPath | Response `{ "data": { "items": [...] } }` | Extracts items matching JSONPath | Universal | Response Parsing |
+| **RESP-03**| AC-3.3-04 | Extract total count from response metadata | Response `{ "meta": { "total": 42 } }` | Extracts total count integer | Universal | Response Parsing |
+| **RESP-04**| AC-3.3-04 | Handle empty response payload gracefully | HTTP 200 with `[]` or `{ "items": [] }` | Returns empty item list without error | Universal | Response Parsing |
+| **RESP-05**| AC-3.3-04 | Extract remote error message from error payload | HTTP 400 with `{ "error": "Invalid SKU" }` | Extracts error message into domain error | Universal | Error Handling |
+| **RESP-06**| AC-3.3-04 | Enforce response status code expectation | Response returns unexpected HTTP status | Throws `UNEXPECTED_RESPONSE_STATUS` | Universal | API Contract |
+| **RESP-07**| AC-3.3-04 | Validate response content-type header | Response returns `text/html` instead of JSON | Rejects with `INVALID_CONTENT_TYPE` | Universal | Response Parsing |
+| **RESP-08**| AC-3.3-04 | Handle malformed JSON body fail-closed | Non-JSON response body | Throws `MALFORMED_RESPONSE_JSON` | Universal | Error Handling |
+| **RESP-09**| AC-3.3-04 | Parameterized envelope path expression validation| Invalid or dangerous JSONPath expressions | Rejects invalid path syntax | Universal | Input Validation |
+| **RESP-10**| AC-3.3-04 | Extract pagination cursor from response envelope| Response `{ "cursor": "cur_123" }` | Extracts cursor string | Universal | Pagination |
+| **PAG-01** | AC-3.3-05 | Extract next cursor from response body JSONPath | Response containing `next_cursor` | Returns cursor value | [Conditional: Decision C]| Pagination |
+| **PAG-02** | AC-3.3-05 | Extract next URL from RFC 5988 Link header | Link header `<https://...>; rel="next"` | Extracts next page URL | [Conditional: Decision C]| Pagination |
+| **PAG-03** | AC-3.3-05 | Terminal condition on null or empty cursor | Response with `next_cursor: null` | Halts pagination cleanly | Universal | Pagination |
+| **PAG-04** | AC-3.3-05 | Cycle detection on repeated pagination cursor | Server returns identical cursor value twice | Detects loop and terminates | Universal | Infinite Loop Defense |
+| **PAG-05** | AC-3.3-05 | Terminal condition on empty results array | Response returns `[]` items | Halts pagination cleanly | Universal | Pagination |
+| **PAG-06** | AC-3.3-05 | Enforce maximum page iteration ceiling (10,000) | Paging loop reaches page 10,000 | Halts pagination with warning | Universal | Denial of Service |
+| **PAG-07** | AC-3.3-05 | Offset-limit parameter calculation | Page 3 with limit 50 | Computes `offset=100&limit=50` | [Conditional: Decision C.1]| Pagination |
+| **PAG-08** | AC-3.3-05 | Page-number parameter incrementation | Page 1 transitions to Page 2 | Computes `page=2` | [Conditional: Decision C.1]| Pagination |
+| **PAG-09** | AC-3.3-05 | Terminal condition on HTTP 404 or 204 status | Server returns 404/204 on next page | Halts pagination cleanly | Universal | API Contract |
+| **PAG-10** | AC-3.3-05 | Retain accumulated items across pagination hops | Multi-page sync across 3 pages | Aggregates all items in memory/stream | Universal | Data Integrity |
+| **SEC-SUB-01**| AC-3.3-20 | AES-256-GCM encryption with 96-bit random IV | Plaintext secret string | Encrypts with 12-byte IV and 16-byte tag | Universal | Cryptography |
+| **SEC-SUB-02**| AC-3.3-20 | Decrypt ciphertext and verify plaintext recovery | Valid ciphertext and AAD | Recovers original plaintext exactly | Universal | Cryptography |
+| **SEC-SUB-03**| AC-3.3-20 | Bind ciphertext to context via canonical AAD | Plaintext, tenantId, storeId, secretType| AAD binds all metadata fields | Universal | Cryptography |
+| **SEC-SUB-04**| AC-3.3-20 | Decryption fails on mismatched AAD context | Ciphertext decrypted with wrong tenantId | Throws `CIPHERTEXT_AUTHENTICATION_FAILED`| Universal | Cryptography |
+| **SEC-SUB-05**| AC-3.3-20 | Decryption fails on tampered ciphertext/tag | Bit flipped in ciphertext or auth tag | Throws `CIPHERTEXT_AUTHENTICATION_FAILED`| Universal | Cryptography |
+| **SEC-SUB-06**| AC-3.3-20 | Envelope format parsing (`v1:keyVer:iv:tag:ct`) | Serialized secret envelope string | Parses all components accurately | Universal | Cryptography |
+| **SEC-SUB-07**| AC-3.3-20 | Enforce $2^{20}$ encryption operation limit | Counter reaches 1,048,576 operations | Rejects further encryptions / triggers key rot| Universal | NIST Conformance |
+| **SEC-SUB-08**| AC-3.3-20 | Verify Language-Independent Test Vector 1 | Vector 1 inputs (API key, store non-null)| Matches exact 104B and SHA-256 digest | Universal | Interoperability |
+| **SEC-SUB-09**| AC-3.3-20 | Verify Language-Independent Test Vector 2 | Vector 2 inputs (OAuth2 client secret) | Matches exact 110B and SHA-256 digest | Universal | Interoperability |
+| **SEC-SUB-10**| AC-3.3-20 | Verify Language-Independent Test Vector 3 | Vector 3 inputs (Bearer token, NULL store)| Matches exact 75B and SHA-256 digest | Universal | Interoperability |
+| **SEC-SUB-11**| AC-3.3-20 | Verify Language-Independent Test Vector 4 | Vector 4 inputs (Custom header, multibyte) | Matches exact 117B and SHA-256 digest | Universal | Interoperability |
+| **SEC-SUB-12**| AC-3.3-20 | AAD parser rejects malformed UTF-8 (surrogates) | AAD containing surrogate pair or overlong | Rejects with `MALFORMED_UTF8_AAD` | Universal | Input Validation |
+| **SEC-SUB-13**| AC-3.3-20 | AAD parser rejects embedded null bytes | AAD field containing `\x00` | Rejects with `MALFORMED_UTF8_AAD` | Universal | Security Invariant |
+| **SEC-SUB-14**| AC-3.3-20 | AAD parser domain validation (UUID & SecretType) | AAD with invalid UUID or secret type | Rejects with `INVALID_AAD_DOMAIN` | Universal | Input Validation |
+| **SEC-SUB-15**| AC-3.3-20 | Canonical round-trip verification | Serialized AAD buffer | Asserts `serialize(parse(s)) === s` | Universal | Data Integrity |
+| **SEC-SUB-16**| AC-3.3-20 | AAD parser rejects trailing data bytes | AAD buffer with extra bytes appended | Rejects with `TRAILING_DATA_IN_AAD` | Universal | Boundary Protection |
+| **HTTP-01**| AC-3.3-21 | Enforce connect timeout deadline (5,000ms) | Socket connection exceeds 5s | Aborts with `CONNECT_TIMEOUT` | Universal | Reliability |
+| **HTTP-02**| AC-3.3-21 | Enforce response TTFB timeout deadline (15,000ms)| Server delays response headers $> 15s$ | Aborts with `RESPONSE_TIMEOUT` | Universal | Reliability |
+| **HTTP-03**| AC-3.3-07 | Enforce streaming response body ceiling (10 MB) | Inbound stream $< 10$ MB | Consumes stream successfully | Universal | Resource Protection |
+| **HTTP-04**| AC-3.3-07 | Abort oversized response stream ($> 10$ MB) | Inbound stream exceeds 10 MB | Aborts with `RESPONSE_BODY_SIZE_EXCEEDED` | Universal | Resource Protection |
+| **HTTP-05**| AC-3.3-21 | Enforce total request deadline (60,000ms) | Multi-hop request lifecycle $> 60s$ | Aborts with `TOTAL_REQUEST_DEADLINE_EXCEEDED`| Universal | Reliability |
+| **HTTP-06**| AC-3.3-16 | Connection pooling disabled by default | Standard HTTP client request | Sets `agent: false` and `Connection: close` | Universal | Network Security |
+| **HTTP-07**| AC-3.3-16 | Connection pooling enabled with isolated key | Pooling enabled in client options | Uses agent partitioned by isolation key | Universal | Network Security |
+| **HTTP-08**| AC-3.3-17 | Table-driven redirect matrix verification (30 combs)| All 6 methods $\times$ 5 status codes | Asserts exact action per 30-comb matrix | Universal | Redirect Security |
+| **HTTP-09**| AC-3.3-17 | Revalidate DNS and SSRF on every redirect hop | Redirect location header target | Resolves DNS and validates SSRF on hop | Universal | SSRF Defense |
+| **HTTP-10**| AC-3.3-17 | Strict prohibition of 301/302 for POST requests | POST request receives 301 or 302 | Rejects with `REDIRECT_METHOD_CONVERSION_PROHIBITED`| Universal | Redirect Security |
+| **HTTP-11**| AC-3.3-17 | Strict prohibition of 301/302 for PUT/PATCH/DELETE | PUT/PATCH/DELETE receives 301 or 302 | Rejects with `REDIRECT_METHOD_CONVERSION_PROHIBITED`| Universal | Redirect Security |
+| **HTTP-12**| AC-3.3-17 | 303 converts POST/PUT/PATCH/DELETE to GET | POST request receives 303 | Converts method to GET; discards body | Universal | HTTP Semantics |
+| **HTTP-13**| AC-3.3-17 | 303 strictly preserves HEAD method as HEAD | HEAD request receives 303 | Follows redirect as HEAD (RFC 7231 §6.4.4) | Universal | HTTP Semantics |
+| **HTTP-14**| AC-3.3-17 | 307/308 replays buffered body on same-origin | POST with Buffer body receives 307 | Replays body to same-origin target | Universal | HTTP Semantics |
+| **HTTP-15**| AC-3.3-17 | 307/308 rejects body replay on cross-origin | POST with body receives 307 to other host| Rejects with `CROSS_ORIGIN_BODY_REDIRECT_PROHIBITED`| Universal | Cross-Origin Security |
+| **HTTP-16**| AC-3.3-17 | 307/308 fails closed on non-replayable stream | Stream body receives 307 redirect | Fails with `STREAM_BODY_NOT_REPLAYABLE` & destroys| Universal | Stream Safety |
+| **HTTP-17**| AC-3.3-17 | Strip credentials on cross-origin redirect | Redirect crosses origin tuple | Strips Auth, Cookies, and custom secret headers| Universal | Credential Security |
+| **HTTP-18**| AC-3.3-17 | Strip query credentials on cross-origin redirect | Redirect URL contains basic auth/secrets | Strips query secrets and basic auth | Universal | Credential Security |
+| **HTTP-19**| AC-3.3-17 | Enforce maximum 5 redirect hops ceiling | Redirect chain reaches 6 hops | Aborts with `MAX_REDIRECTS_EXCEEDED` | Universal | Infinite Loop Defense |
+| **HTTP-20**| AC-3.3-17 | Detect circular redirect loop via visited URL set | Redirect points to previously visited URL | Aborts with `REDIRECT_LOOP_DETECTED` | Universal | Infinite Loop Defense |
+| **CONN-01**| AC-3.3-03 | Build request URL from base URL and path template| Base URL and relative path template | Formats full outbound request URL | Universal | Connector Logic |
+| **CONN-02**| AC-3.3-03 | Substitute path variables from merchant context | URL `/v1/stores/{store_id}/products` | Interpolates store_id accurately | Universal | Connector Logic |
+| **CONN-03**| AC-3.3-03 | Inject resolved API key header | Secret placeholder `{{ secrets.API_KEY }}`| Injects plaintext secret in request header | Universal | Secret Management |
+| **CONN-04**| AC-3.3-03 | Transform catalog item using template engine | Catalog DTO and AST template | Generates expected custom JSON body | Universal | Template Engine |
+| **CONN-05**| AC-3.3-03 | Dispatch HTTP request and parse response items | Mock HTTP server returning products | Returns parsed product domain objects | Universal | Connector Logic |
+| **CONN-06**| AC-3.3-03 | Handle pagination across multiple pages | Mock HTTP server with 3 pages | Iterates and yields all items | [Conditional: Decision C]| Connector Logic |
+| **CONN-07**| AC-3.3-03 | Handle remote endpoint 429 rate limit | Mock HTTP server returning 429 | Backs off and retries up to retry limit | Universal | Resilience |
+| **CONN-08**| AC-3.3-03 | Handle remote endpoint 5xx server errors | Mock HTTP server returning 500/503 | Retries on idempotent methods; fails on POST | Universal | Resilience |
+| **CONN-09**| AC-3.3-03 | Redact secrets from error logs on connector fail | Connector fails with network exception | Asserts logs contain masked sentinels | Universal | Redaction |
+| **CONN-10**| AC-3.3-03 | Respect batch size configuration limit | Batch sync with 50/100/250 items | Groups items into configured chunk size | [Conditional: Decision B]| Batch Processing |
+| **CONN-11**| AC-3.3-03 | Sequential paced execution between requests | Configured request delay interval | Waits configured delay between dispatches | [Conditional: Decision D.1]| Rate Governance |
+| **CONN-12**| AC-3.3-03 | Bounded concurrent request execution | Configured max concurrency (e.g. 5) | Limits parallel requests to concurrency limit| [Conditional: Decision D.3]| Concurrency Control |
+| **SEC-TCP-01**| AC-3.3-16 | Assert socket remoteAddress matches pinned IP | Outbound socket connection | Asserts socket IP equals pre-flight resolved IP| Universal | Socket Pinning |
+| **SEC-TCP-02**| AC-3.3-15 | Block TCP connection to 127.0.0.1 at socket level | Direct IP connection to 127.0.0.1 | Socket creation blocked before connect | Universal | SSRF Defense |
+| **SEC-TCP-03**| AC-3.3-15 | Block TCP connection to 10.0.0.1 at socket level | Direct IP connection to 10.0.0.1 | Socket creation blocked before connect | Universal | SSRF Defense |
+| **SEC-TCP-04**| AC-3.3-15 | Block TCP connection to 169.254.169.254 | Metadata service IP | Socket creation blocked before connect | Universal | Cloud Security |
+| **SEC-TCP-05**| AC-3.3-15 | Block TCP connection to IPv6 loopback (::1) | Direct IP connection to ::1 | Socket creation blocked before connect | Universal | SSRF Defense |
+| **SEC-TCP-06**| AC-3.3-15 | Block TCP connection to IPv6 ULA (fc00::/7) | Direct IP connection to fc00::1 | Socket creation blocked before connect | Universal | SSRF Defense |
+| **SEC-TCP-07**| AC-3.3-15 | Block TCP connection to IPv6 link-local (fe80::) | Direct IP connection to fe80::1 | Socket creation blocked before connect | Universal | SSRF Defense |
+| **SEC-TCP-08**| AC-3.3-15 | Block DNS rebinding where 2nd lookup returns priv IP| Hostname returns public then private IP | Socket creation fails on re-pinned private IP | Universal | DNS Rebinding |
+| **SEC-TCP-09**| AC-3.3-15 | Block connection on mixed public/private DNS answers| DNS returns both public and private IPs | Fails closed without attempting socket connect | Universal | Network Security |
+| **SEC-TCP-10**| AC-3.3-15 | Block connection to 0.0.0.0 all-interfaces alias | Direct connection to 0.0.0.0 | Socket creation blocked | Universal | SSRF Defense |
+| **SEC-TCP-11**| AC-3.3-15 | Block connection to IPv6 :: unspecified address | Direct connection to :: | Socket creation blocked | Universal | SSRF Defense |
+| **SEC-TCP-12**| AC-3.3-15 | Block connection to 255.255.255.255 broadcast | Direct connection to 255.255.255.255 | Socket creation blocked | Universal | SSRF Defense |
+| **SEC-TCP-13**| AC-3.3-15 | Block connection to RFC 6052 translated priv IP | Direct connection to 64:ff9b::10.0.0.1 | Extracts IPv4 and blocks socket creation | Universal | SSRF Defense |
+| **SEC-TCP-14**| AC-3.3-15 | Block connection to RFC 8215 translated priv IP | Direct connection to 64:ff9b:1::a00:1 | Extracts IPv4 and blocks socket creation | Universal | SSRF Defense |
+| **SEC-TCP-15**| AC-3.3-17 | Enforce strict TLS certificate validation | Remote host with invalid/expired cert | Fails TLS handshake; rejects connection | Universal | TLS Security |
+| **SEC-TCP-16**| AC-3.3-15 | Block connection to alternate numeric IPv4 forms | Octal, hex, dword representations | Rejected prior to socket creation | Universal | Input Validation |
+| **SEC-TCP-17**| AC-3.3-17 | Bind Node.js mTLS credentials to target origin | Client cert/key configured for store | Supplies cert/key to matching origin | Universal | mTLS Security |
+| **SEC-TCP-18**| AC-3.3-17 | Cross-origin redirect with mTLS rejected by default| mTLS request redirected to different host| Rejects with `CROSS_ORIGIN_MTLS_REDIRECT_PROHIBITED`| Universal | mTLS Security |
+| **SEC-TCP-19**| AC-3.3-17 | Strip mTLS client certs under merchant override | Redirect with `allowCrossOriginMtlsStrip: true`| Strips client cert/key; keeps server CA | Universal | mTLS Security |
+| **SEC-TCP-20**| AC-3.3-17 | Prohibit TLS session ticket reuse across origins | Distinct origin tuples | Validates session tickets are isolated | Universal | TLS Security |
+| **SEC-TCP-21**| AC-3.3-16 | Connection pool isolation key distinguishes client certs| Two stores with different client certs | Sockets placed in separate pools via fingerprint| Universal | Pool Isolation |
+| **SEC-TCP-22**| AC-3.3-16 | Certificate rotation invalidates affected sockets | Store rotates client certificate | Active sockets in pool destroyed immediately | Universal | Pool Lifecycle |
+| **SEC-TCP-23**| AC-3.3-16 | Different CA trust configs placed in separate pools| Custom CA bundle vs system CA | Sockets placed in separate pools via CA hash | Universal | Pool Isolation |
+| **SEC-TCP-24**| AC-3.3-17 | Customer JS checkServerIdentity override prohibited | Merchant config attempting custom JS callback| Rejection at schema validation / native enforced | Universal | TLS Security |
+| **DB-CONC-01**| AC-3.3-13 | RLS blocks cross-tenant SELECT on configurations| Tenant A attempts to select Tenant B config | Returns 0 rows | Universal | Tenant Isolation |
+| **DB-CONC-02**| AC-3.3-13 | RLS blocks cross-tenant UPDATE on configurations| Tenant A attempts to update Tenant B config | Updates 0 rows | Universal | Tenant Isolation |
+| **DB-CONC-03**| AC-3.3-13 | RLS blocks cross-tenant DELETE on configurations| Tenant A attempts to delete Tenant B config | Deletes 0 rows | Universal | Tenant Isolation |
+| **DB-CONC-04**| AC-3.3-13 | RLS WITH CHECK blocks cross-tenant INSERT | Tenant A attempts to insert for Tenant B | Throws RLS policy check violation | Universal | Tenant Isolation |
+| **DB-CONC-05**| AC-3.3-13 | Restrictive and permissive RLS policy composition| Multiple RLS policies applied | Enforces `permissive AND restrictive` logic | Universal | Database Security |
+| **DB-CONC-06**| AC-3.3-13 | Optimistic locking prevents lost updates on edits | Concurrent updates with stale version | Second update rejected with conflict error | Universal | Concurrency Control |
+| **DB-CONC-07**| AC-3.3-13 | Unique active version index enforces 1 active cfg| Second active config inserted for store | Throws unique constraint violation | [Conditional: Decision A.1]| Data Integrity |
+| **DB-CONC-08**| AC-3.3-14 | Store deletion cascades to config; audit preserved | Store record deleted | Config deleted; audit preserved with store=null| [Conditional: Decision E.1]| Lifecycle Governance |
+| **DB-CONC-09**| AC-3.3-14 | Store soft-delete deactivates config; audit kept | Store marked deleted_at | Config deactivated; audit preserved | [Conditional: Decision E.2]| Lifecycle Governance |
+| **DB-CONC-10**| AC-3.3-14 | Restricted store delete rejected if config active | Store delete attempted while config active | Throws foreign key restrict violation | [Conditional: Decision E.3]| Lifecycle Governance |
+| **DB-CONC-11**| AC-3.3-16 | Pool returns clean session state & destroys dirty | Connection error occurs in transaction | Client destroyed via `client.release(err)` | Universal | Connection Safety |
+| **DB-CONC-12**| AC-3.3-13 | Table owner subject to FORCE ROW LEVEL SECURITY | Table owner queries without tenant context | Blocked by RLS; returns 0 rows | Universal | Database Security |
+| **DB-CONC-13**| AC-3.3-13 | Retention purge execution restricted to worker role| Application role executes purge function | Execution denied with permission error | Universal | Privilege Separation |
+| **DB-CONC-14**| AC-3.3-13 | Purge function enforces statutory 90-day minimum | Purge invoked for records $< 90$ days old | Leaves rows untouched; deletes 0 rows | Universal | Retention Policy |
+| **DB-CONC-15**| AC-3.3-13 | Purge function protects records on legal hold | Expired records with `is_legal_hold = TRUE` | Preserves legal hold rows under FORCE RLS | Universal | Compliance |
+| **DB-CONC-16**| AC-3.3-13 | Purge function captures SESSION_USER attribution | Purge executed by worker role | Audit purge log records `syncpricer_retention_worker`| Universal | Audit Attribution |
+| **DB-CONC-17**| AC-3.3-13 | Purge function executes chunked SKIP LOCKED delete | Concurrent purge workers execute batch | Workers process disjoint rows without deadlock | Universal | Concurrency Control |
+| **DB-CONC-18**| AC-3.3-13 | Search path protection in SECURITY DEFINER function| Shadow object created in `public` | Function executes catalog built-ins safely | Universal | Security Invariant |
+| **API-01** | AC-3.3-22 | Create store endpoint configuration via REST API | Valid endpoint payload from tenant admin | Returns HTTP 201 with created config | Universal | Management API |
+| **API-02** | AC-3.3-22 | Retrieve endpoint configuration with redacted secrets| GET request to configuration endpoint | Returns HTTP 200 with secrets as `"********"` | Universal | Redaction |
+| **API-03** | AC-3.3-22 | Reject endpoint configuration with invalid URL/scheme| Payload containing `http://` URL | Returns HTTP 400 with validation errors | Universal | Input Validation |
+| **API-04** | AC-3.3-22 | Test endpoint connection dispatch endpoint | POST to `/test-connection` | Executes safe probe and returns latency/status| Universal | Management API |
+| **API-05** | AC-3.3-22 | Update endpoint template configuration | PUT request with updated AST template | Returns HTTP 200 with updated version | Universal | Management API |
+| **API-06** | AC-3.3-22 | Deactivate endpoint configuration | DELETE or PATCH to deactivate endpoint | Configuration marked inactive | Universal | Management API |
+| **API-07** | AC-3.3-22 | Cross-tenant API access forbidden | Tenant A attempts to access Tenant B config | Returns HTTP 404 (or 403) without leaking data | Universal | Authorization |
+| **API-08** | AC-3.3-22 | Rotate endpoint secret via dedicated endpoint | POST to `/rotate-secret` | Updates secret ciphertext and increments keyVer| Universal | Secret Management |
+| **API-09** | AC-3.3-22 | Audit trail generation on endpoint config mutations | Config created, updated, and deactivated | Immutable audit log records written | Universal | Audit Trail |
+| **API-10** | AC-3.3-22 | Rate limiting on test connection endpoint | Client fires $> 10$ test dispatches per min | Returns HTTP 429 Too Many Requests | Universal | Abuse Prevention |
+
+---
+
+## 5. Ten-Step Sequential Implementation Roadmap (Provisional)
+
+*Note: Implementation authorization remains NOT GRANTED. This roadmap defines the phased execution sequence once owner approval is granted.*
+
+1. **Step 1 (Database Migration & Security Setup):** Execute migration `004_store_endpoint_configurations.sql` to establish tables, schemas (`security_admin`), `FORCE ROW LEVEL SECURITY`, and the `purge_expired_audit_logs` function.
+2. **Step 2 (Secret Vault Cryptographic Module):** Implement `packages/connectors/src/security/secret-vault-crypto.ts` supporting AES-256-GCM, deterministic byte-based AAD serialization, strict UTF-8 validation, and the NIST SP 800-38D $2^{20}$ accounting counter.
+3. **Step 3 (Configuration Validator):** Implement `packages/connectors/src/custom/endpoint-config-validator.ts` enforcing universal HTTPS, 15-field DTO allowlist, recursive cost stripping, and payload limits.
+4. **Step 4 (Pre-Flight DNS Resolver & SSRF Engine):** Implement `packages/connectors/src/network/ssrf-dns-resolver.ts` with strict numeric family typing, RFC 6890 / 6052 / 8215 address blocking, and socket IP pinning.
+5. **Step 5 (Pure AST Template Engine):** Implement `packages/connectors/src/template/pure-ast-template-engine.ts` providing AST parsing, property allowlists, and execution budget counters.
+6. **Step 6 (Response Envelope & Pagination Parsers):** Implement `response-envelope-parser.ts` and `pagination-handler.ts` for extracting items and pagination tokens.
+7. **Step 7 (Hardened HTTP Transport):** Implement `packages/connectors/src/network/http-transport.ts` enforcing the 30-combination redirect matrix, body classification, credential stripping, and mTLS connection pooling.
+8. **Step 8 (Custom Endpoint Connector Integration):** Implement `packages/connectors/src/custom/custom-api-connector.ts` binding all modules into the custom website integration connector.
+9. **Step 9 (Management REST API):** Implement Fastify API routes in `apps/api/src/routes/custom-endpoints.ts` with multi-boundary secret redaction.
+10. **Step 10 (Full Test Suite Execution & Acceptance Verification):** Run the complete 159-test suite to verify all acceptance criteria and pass the 492 total runner threshold.
+
+---
+
+## 6. Mathematical Test Accounting & Minimum Acceptance Threshold
+
+| Metric Category | Count | Status / Verification Source |
+| :--- | :--- | :--- |
+| Baseline Executed Leaf Tests | 165 | Existing test files (`tests/unit/`, `tests/integration/`) |
+| Phase 3.2 Executed Leaf Tests | 150 | Passing in master commit `b0ec9d6` |
+| Runner Wrapper Describe Blocks | 18 | Executed structural wrappers |
+| **Current Baseline Runner Total** | **333** | **Executed & Verified in Commit `b0ec9d6`** |
+| Planned Phase 3.3 Leaf Tests (Rev 6.10) | 159 | Prospective specification across 11 files |
+| **Projected Future Total Leaf Tests** | **474** | $165 + 150 + 159 = 474$ Leaf Tests |
+| **Projected Future Runner Total** | **492** | $333 + 159 = 492$ Runner Tests |
+| Phase 3.3 Implementation Status | 0 | **NOT AUTHORIZED — Zero Code Implemented** |
+
+
+
+================================================================================
+## PART 4: PHASE 3.3 TESTING AND ACCEPTANCE CRITERIA (REVISION 6.10)
+**Source File:** `docs/PHASE_3_3_TESTING_AND_ACCEPTANCE_CRITERIA.md`
+================================================================================
+
+# SYNCPRICER: PHASE 3.3 TESTING AND ACCEPTANCE CRITERIA (REVISION 6.10)
+## Configurable Endpoints and Outbound Payload Templates
+
+**Document Reference:** SP-TEST-CRITERIA-PHASE-3-3-REV6.10  
+**Phase:** Phase 3.3 — Configurable Endpoints and Outbound Payload Templates  
+**Revision:** 6.10  
+**Date:** November 21, 2026  
+**Target Repository:** `C:\Users\BigSam\Documents\PROJECT 001\NEW-SAAS`  
+**Reference Repository:** `C:\Users\BigSam\Documents\DEVICE-PRO` (Strictly Read-Only Reference)  
+**Execution Mode:** Pure Documentation, Architecture Correction & Verification Only  
+**Implementation Authorization:** NOT GRANTED — PLANNING ONLY  
+
+---
+
+## 1. Executive Summary & Verification Framework
+
+This document defines the formal acceptance criteria, test catalog, and verification methodology for **SyncPricer Phase 3.3 Revision 6.10**.
+
+### 1.1 Mandatory Verification Standards
+- **Implementation Authorization:** Strictly **NOT GRANTED**. No tests have been executed or added to the active test runner for Phase 3.3. All 159 planned tests are prospective specifications.
+- **Reference Project Boundary:** `C:\Users\BigSam\Documents\DEVICE-PRO` is strictly read-only.
+- **Neutralization of Owner Decisions (Correction E):** Tests and acceptance criteria are explicitly decoupled from pending architectural choices (Decisions A through E). Where an acceptance criterion depends on an unsettled choice, it is structured as conditional branches or common invariants.
+- **Authoritative Mathematical Reconciliation:**
+  - Existing Executed Runner Tests: 333 (165 baseline + 150 Phase 3.2 + 18 wrapper describe blocks).
+  - Planned Phase 3.3 Leaf Tests: 159 across exactly 11 files.
+  - Projected Future Runner Total: 492 (333 existing + 159 planned).
+  - Projected Future Leaf Tests: 474 (165 baseline + 150 Phase 3.2 + 159 planned).
+
+---
+
+## 2. Formal Acceptance Criteria (AC-3.3-01 to AC-3.3-22)
+
+- **AC-3.3-01 (URL Scheme & Protocol Validation):** Outbound URLs must use the `https:` scheme across all environments. Non-HTTPS protocols (`http:`, `ftp:`, `file:`, `gopher:`) and path traversal sequences (`../`, `..\`, null bytes) are rejected fail-closed.
+- **AC-3.3-02 (Pure AST Template Engine & Execution Budget):** Payload transformations must execute in a sandboxed Liquid AST parser without `eval`, `Function`, or prototype pollution. Enforces depth $le 5$, node count $le 1000$, and output $le 64$ KB.
+- **AC-3.3-03 (Custom API Connector Dispatch & Resilience):** Outbound connector formats URLs, injects resolved secrets into headers, transforms catalog items, and dispatches requests. Implements exponential backoff on 429 and retryable 5xx responses.
+- **AC-3.3-04 (Response Envelope Parsing & Error Extraction):** Parses custom JSON responses via root arrays or configurable JSONPath expressions. Validates expected HTTP status codes and extracts error payloads.
+- **AC-3.3-05 (Configurable Pagination Invariants & Strategy Branches):** Supports pagination with loop detection, terminal condition checks (empty array, null cursor, 404/204), and maximum 10,000 page ceiling.
+  - *Branch C.1 (Explicit Enum):* Supports explicit strategy configuration (`CURSOR`, `OFFSET_LIMIT`, `PAGE_NUMBER`, `LINK_HEADER`).
+  - *Branch C.2 (Cursor-First Hybrid):* Defaults to cursor pagination with legacy fallback.
+  - *Branch C.3 (Cursor-Only):* Enforces strict opaque cursor pagination.
+- **AC-3.3-06 (Commercial Confidentiality & Cost Field Purge):** Restricts outbound catalog DTOs to an approved 15-field allowlist. Recursively purges sensitive cost fields (`cost`, `margin`, `wholesalePrice`, `supplierId`, `markup`).
+- **AC-3.3-07 (Payload Byte Ceilings & Streaming Limits):** Enforces 64 KB single item payload limit, 4 MB batch payload limit, and 10 MB maximum inbound response streaming buffer.
+- **AC-3.3-08 (Credential Redaction across All Observability Boundaries):** Redacts secret keys, `Authorization` headers, and URL query credentials across management APIs, logs, APM traces, and error payloads.
+- **AC-3.3-09 (Sequential Pacing vs Bounded Concurrency Branches):**
+  - *Branch D.1 (Sequential Paced):* Enforces configured inter-request delay interval.
+  - *Branch D.2 (Unpaced):* Dispatches requests without artificial delays.
+  - *Branch D.3 (Bounded Concurrency):* Enforces maximum parallel request pool (e.g. 5 concurrent dispatches).
+- **AC-3.3-10 (Batch Size Boundary Invariants):**
+  - *Branch B.1 / B.2 / B.3:* Validates batch chunking adheres to configured batch size (50, 100, or 250 items).
+- **AC-3.3-11 (Storefront Integration Error Normalization):** Normalizes remote endpoint network errors, timeouts, rate limits, and schema violations into standardized domain errors.
+- **AC-3.3-12 (Management API Route RBAC & Input Validation):** Secures management REST endpoints with tenant-isolated RBAC and strict input schema validation.
+- **AC-3.3-13 (PostgreSQL FORCE RLS & Trusted Retention Purge):** Enforces multi-tenant isolation via PostgreSQL `FORCE ROW LEVEL SECURITY`. Application role `syncpricer_app` has no `BYPASSRLS` and cannot delete audit records. Administrative retention purge function `security_admin.purge_expired_audit_logs` executes as `SECURITY DEFINER` with fixed `search_path = pg_catalog, pg_temp`, records `SESSION_USER` attribution, computes statutory retention cutoff internally (minimum 90 days), respects legal holds, and executes chunked deletes via `FOR UPDATE SKIP LOCKED`.
+  - *Branch A.1 (Dedicated Table):* `store_endpoint_configurations` table protected by tenant RLS.
+  - *Branch A.2 (JSONB Column):* Configuration stored in `stores.endpoint_config` with atomic optimistic locking.
+- **AC-3.3-14 (Store Deletion Invariants & Lifecycle Branches):**
+  - *Branch E.1 (Cascade with Audit Retention):* Store deletion cascades to configuration; audit log preserved with `store_id = NULL`.
+  - *Branch E.2 (Soft Delete):* Store marked deleted; configuration deactivated; audit log preserved.
+  - *Branch E.3 (Restricted Delete):* Store deletion rejected if active configuration or audit logs exist.
+- **AC-3.3-15 (Exhaustive SSRF Defense, Numeric DNS Typing & IP Pinning):** Evaluates all DNS answers with numeric typing (`4` and `6`). Blocks all RFC 6890 / 6052 / 8215 special-purpose ranges and non-canonical IPv4 formats. Pins physical IP to underlying TCP socket.
+- **AC-3.3-16 (mTLS Connection Pool Isolation & Socket Lifecycle):** Connection pool keys sockets by `protocol:host:port:pinnedIp:storeId:tlsIdentityHash:caTrustHash:tlsPolicyVersion`. Disables session caching (`maxCachedSessions: 0`). Destroys sockets on rotation. Prohibits customer JS `checkServerIdentity` bypasses.
+- **AC-3.3-17 (Exhaustive 30-Combination Redirect Policy):** Enforces complete 6 method $\times$ 5 status code redirect matrix. Rejects 301/302 for POST (even bodyless), PUT, PATCH, DELETE. Preserves HEAD under 303. Replays buffered body on same-origin only; cross-origin body replay rejected. Non-replayable stream bodies fail closed. Cross-origin mTLS redirects strictly rejected by default (unless merchant explicit override configured). Maximum 5 hops and loop detection.
+- **AC-3.3-18 (Database Connection Pool Cleanliness & Disposal):** Connection pool enforces session hygiene (`RESET ALL`). Destroys dirty connections on error via `client.release(err)`.
+- **AC-3.3-19 (Distributed Encryption Invocation Accounting):** Atomic distributed counter enforces NIST SP 800-38D limit of $2^{20}$ encryptions per key version before automated rotation.
+- **AC-3.3-20 (AES-256-GCM Deterministic AAD Parser Contract):** Encrypts secrets using AES-256-GCM. Context bound via length-prefixed UTF-8 byte AAD (`AADv1:<eLen>:v1:...`). Rejects malformed UTF-8 (surrogates, overlong, embedded nulls), invalid domain types, and trailing bytes. Passes canonical round-trip verification and matches 4 language-independent test vectors.
+- **AC-3.3-21 (Transport Timeouts & Total Request Deadlines):** Enforces connect timeout (5s), response timeout (15s), idle timeout (30s), total request deadline (60s).
+- **AC-3.3-22 (Response Sanitization & Multi-Boundary Redaction):** Redacts credentials across management API responses, logs, APM traces, and error payloads.
+
+---
+
+## 3. Comprehensive Phase 3.3 Test Catalog (159 New Leaf Tests across 11 Files)
+
+### 3.1 Endpoint Configuration Validator (`tests/unit/custom/endpoint-config-validator.test.ts` — 12 Leaf Tests)
+- `VAL-01`: Validates well-formed HTTPS URLs with valid port and path.
+- `VAL-02`: Enforces universal HTTPS rejection of plaintext HTTP schemes across all environments.
+- `VAL-03`: Rejects unsupported protocols (`ftp:`, `file:`, `gopher:`, `javascript:`).
+- `VAL-04`: Parameterized test (5 assertions) rejecting path traversal sequences (`../`, `..\`, null bytes).
+- `VAL-05`: Validates HTTP method allowlist (GET, HEAD, POST, PUT, PATCH, DELETE).
+- `VAL-06`: Validates timeout and retry bounds (connect 1–10s, response 1–30s, retries 0–3).
+- `VAL-07`: Validates DTO template keys against 15-field allowlist.
+- `VAL-08`: Enforces recursive purge of prohibited cost keys (`cost`, `margin`, `wholesale`, `supplier`, `markup`).
+- `VAL-09`: Rejects nested objects and arrays in `specifications` and `customFields` (flat primitives only).
+- `VAL-10`: Enforces max payload size limits (64 KB item, 4 MB batch).
+- `VAL-11`: Validates pagination configuration schema for selected strategy.
+- `VAL-12`: Validates response envelope configuration and expected status code mapping.
+
+### 3.2 SSRF & DNS Resolver (`tests/unit/network/ssrf-dns-resolver.test.ts` — 15 Leaf Tests)
+- `SSRF-01`: Rejects IPv4 loopback addresses (`127.0.0.0/8`).
+- `SSRF-02`: Rejects RFC 1918 private IPv4 addresses (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`).
+- `SSRF-03`: Rejects IPv4 link-local and cloud metadata addresses (`169.254.0.0/16`).
+- `SSRF-04`: Rejects IPv4 carrier-grade NAT addresses (`100.64.0.0/10`).
+- `SSRF-05`: Rejects IPv4 broadcast, multicast, and documentation addresses.
+- `SSRF-06`: Rejects IPv4 unspecified address (`0.0.0.0/8`).
+- `SSRF-07`: Rejects IPv6 loopback (`::1/128`) and unspecified (`::/128`).
+- `SSRF-08`: Rejects IPv6 unique local addresses (`fc00::/7`).
+- `SSRF-09`: Rejects IPv6 link-local addresses (`fe80::/10`).
+- `SSRF-10`: Rejects IPv6 documentation and multicast addresses (`2001:db8::/32`, `ff00::/8`).
+- `SSRF-11`: Rejects IPv4-mapped IPv6 addresses embedding private IPv4 (`::ffff:10.0.0.1`, `::ffff:127.0.0.1`).
+- `SSRF-12`: Rejects RFC 6052 Well-Known Prefix embedding private IPv4 (`64:ff9b::10.0.0.1`).
+- `SSRF-13`: Rejects RFC 8215 Local Well-Known Prefix embedding private IPv4 (`64:ff9b:1::a00:1`).
+- `SSRF-14`: Rejects non-canonical IPv4 formats (octal, hex, dword, dotted leading zeros).
+- `SSRF-15`: Rejects mixed DNS resolution if any returned IP address belongs to a prohibited range.
+
+### 3.3 Pure AST Template Engine (`tests/unit/template/pure-ast-template-engine.test.ts` — 12 Leaf Tests)
+- `TMPL-01`: Evaluates simple variable interpolation (`{{ product.title }}`).
+- `TMPL-02`: Evaluates nested object navigation (`{{ product.specifications.color }}`).
+- `TMPL-03`: Evaluates array indexing and iteration (`{% for img in product.images %}`).
+- `TMPL-04`: Evaluates conditional branching (`{% if product.stockStatus == 'IN_STOCK' %}`).
+- `TMPL-05`: Evaluates supported filter functions (`round`, `upcase`, `downcase`, `strip`, `default`).
+- `TMPL-06`: Enforces maximum AST depth budget (depth $> 5$ throws `EXECUTION_BUDGET_EXCEEDED`).
+- `TMPL-07`: Defends against prototype pollution (`__proto__`, `constructor`, `prototype`).
+- `TMPL-08`: Enforces maximum node visit budget (nodes $> 1000$ throws `EXECUTION_BUDGET_EXCEEDED`).
+- `TMPL-09`: Enforces maximum serialized output byte size (64 KB ceiling).
+- `TMPL-10`: UTF-8 byte counting verification on multi-byte characters.
+- `TMPL-11`: Disallows arbitrary code execution (`eval`, `Function`, `vm` absence verified).
+- `TMPL-12`: Structured parse error reporting with line and column identification.
+
+### 3.4 Response Envelope Parser (`tests/unit/custom/response-envelope-parser.test.ts` — 10 Leaf Tests)
+- `RESP-01`: Extracts product items from root JSON array.
+- `RESP-02`: Extracts product items from nested JSONPath (`$.data.products`).
+- `RESP-03`: Extracts total count integer from response metadata.
+- `RESP-04`: Gracefully handles empty array response payloads (`[]`).
+- `RESP-05`: Extracts error message string from remote HTTP error payload.
+- `RESP-06`: Enforces expected response status code matching (rejects unexpected status).
+- `RESP-07`: Validates response `content-type` header matches expected JSON MIME type.
+- `RESP-08`: Fails closed on malformed or truncated response JSON body.
+- `RESP-09`: Validates envelope JSONPath syntax against approved expression grammar.
+- `RESP-10`: Extracts pagination cursor from response envelope.
+
+### 3.5 Pagination Handler (`tests/unit/custom/pagination-handler.test.ts` — 10 Leaf Tests)
+- `PAG-01`: Extracts next cursor token from response body JSONPath.
+- `PAG-02`: Extracts next URL from RFC 5988 `Link` header (`rel="next"`).
+- `PAG-03`: Terminal condition check on null, undefined, or empty cursor token.
+- `PAG-04`: Cycle detection terminates pagination on repeated cursor token.
+- `PAG-05`: Terminal condition check on empty results array.
+- `PAG-06`: Enforces maximum page iteration ceiling (10,000 pages).
+- `PAG-07`: Computes offset and limit parameters for offset-based pagination.
+- `PAG-08`: Increments page parameter for page-number-based pagination.
+- `PAG-09`: Terminal condition check on HTTP 404 or 204 response status.
+- `PAG-10`: Retains and aggregates accumulated items across pagination hops.
+
+### 3.6 Secret Vault Crypto (`tests/unit/security/secret-vault-crypto.test.ts` — 16 Leaf Tests)
+- `SEC-SUB-01`: Encrypts secrets using AES-256-GCM with 96-bit random IV and 128-bit auth tag.
+- `SEC-SUB-02`: Decrypts valid ciphertext and verifies exact plaintext recovery.
+- `SEC-SUB-03`: Binds ciphertext to tenant, store, and secret type using canonical length-prefixed AAD.
+- `SEC-SUB-04`: Decryption fails with `CIPHERTEXT_AUTHENTICATION_FAILED` if AAD does not match record context.
+- `SEC-SUB-05`: Decryption fails if ciphertext or auth tag is tampered with (bit flip).
+- `SEC-SUB-06`: Enforces envelope format parsing (`v1:keyVersion:iv:tag:ciphertext`).
+- `SEC-SUB-07`: Enforces $2^{20}$ encryption operation ceiling per key version via atomic accounting.
+- `SEC-SUB-08`: Verifies language-independent Test Vector 1 (API key, SHA-256 `94a718a7...`).
+- `SEC-SUB-09`: Verifies language-independent Test Vector 2 (OAuth2 client secret, SHA-256 `3d834b6b...`).
+- `SEC-SUB-10`: Verifies language-independent Test Vector 3 (null storeId, 75 bytes, SHA-256 `3928d9b9...`).
+- `SEC-SUB-11`: Verifies language-independent Test Vector 4 (Unicode multibyte UTF-8, 117 bytes, SHA-256 `2b8ce5f6...`).
+- `SEC-SUB-12`: AAD parser rejects malformed UTF-8 (surrogates, overlong encodings, invalid continuation bytes).
+- `SEC-SUB-13`: AAD parser rejects embedded null bytes (`\x00`).
+- `SEC-SUB-14`: AAD parser validates field domains (canonical UUIDv4 and approved secret type allowlist).
+- `SEC-SUB-15`: Canonical round-trip verification asserts `serialize(parse(serialize(x))) === serialize(x)`.
+- `SEC-SUB-16`: AAD parser rejects buffers with extra trailing bytes (`TRAILING_DATA_IN_AAD`).
+
+### 3.7 Outbound HTTP Transport (`tests/unit/network/http-transport.test.ts` — 20 Leaf Tests)
+- `HTTP-01`: Enforces connection timeout (5,000ms deadline).
+- `HTTP-02`: Enforces response timeout (TTFB 15,000ms deadline).
+- `HTTP-03`: Enforces streaming response body ceiling (10 MB limit).
+- `HTTP-04`: Rejects oversized response stream with `RESPONSE_BODY_SIZE_EXCEEDED`.
+- `HTTP-05`: Enforces total request deadline (60,000ms ceiling).
+- `HTTP-06`: Disables keep-alive by default (`agent: false`, `Connection: close`).
+- `HTTP-07`: Pools sockets by isolated origin key when pooling is enabled.
+- `HTTP-08`: Table-driven test verifying all 30 method $\times$ status code redirect combinations.
+- `HTTP-09`: Re-validates DNS and SSRF on every redirect hop.
+- `HTTP-10`: Strictly rejects 301 and 302 redirects for POST requests (even bodyless).
+- `HTTP-11`: Strictly rejects 301 and 302 redirects for PUT, PATCH, and DELETE requests.
+- `HTTP-12`: 303 converts POST/PUT/PATCH/DELETE to GET and cleanly discards request body.
+- `HTTP-13`: 303 strictly preserves HEAD method as HEAD (never converted to GET per RFC 7231 §6.4.4).
+- `HTTP-14`: 307/308 replays buffered body on same-origin redirect.
+- `HTTP-15`: 307/308 strictly rejects cross-origin body replay (`CROSS_ORIGIN_BODY_REDIRECT_PROHIBITED`).
+- `HTTP-16`: 307/308 fails closed on non-replayable stream body (`STREAM_BODY_NOT_REPLAYABLE`) and destroys stream.
+- `HTTP-17`: Strips sensitive headers (Authorization, Cookie, custom secret headers) on cross-origin redirects.
+- `HTTP-18`: Strips embedded URL query credentials on cross-origin redirects.
+- `HTTP-19`: Enforces max 5 redirect hops ceiling (`MAX_REDIRECTS_EXCEEDED`).
+- `HTTP-20`: Detects circular redirect loops via visited URL set (`REDIRECT_LOOP_DETECTED`).
+
+### 3.8 Custom Endpoint Connector (`tests/integration/custom/custom-api-connector.test.ts` — 12 Leaf Tests)
+- `CONN-01`: Formats complete request URL from base URL and path template.
+- `CONN-02`: Injects validated merchant path variables into URL template.
+- `CONN-03`: Injects decrypted API key into configured request header.
+- `CONN-04`: Transforms catalog item using AST template engine.
+- `CONN-05`: Dispatches HTTP request to mock endpoint and parses response items.
+- `CONN-06`: Handles multi-page sync iteration using configured pagination strategy.
+- `CONN-07`: Handles remote endpoint 429 rate limit with exponential backoff.
+- `CONN-08`: Handles remote endpoint 5xx server errors with retry policy.
+- `CONN-09`: Redacts secret credentials from error logs on connector failure.
+- `CONN-10`: Groups outbound payload items according to configured batch size.
+- `CONN-11`: Enforces sequential paced delay interval between outbound requests.
+- `CONN-12`: Limits concurrent outbound requests to configured concurrency ceiling.
+
+### 3.9 Dedicated TCP & Outbound Security (`tests/integration/security/outbound-security.test.ts` — 24 Leaf Tests)
+- `SEC-TCP-01`: Asserts physical socket connection remoteAddress matches pinned IP.
+- `SEC-TCP-02`: Blocks TCP connection to 127.0.0.1 at socket creation level.
+- `SEC-TCP-03`: Blocks TCP connection to 10.0.0.1 at socket creation level.
+- `SEC-TCP-04`: Blocks TCP connection to 169.254.169.254 (metadata endpoint).
+- `SEC-TCP-05`: Blocks TCP connection to ::1 (IPv6 loopback).
+- `SEC-TCP-06`: Blocks TCP connection to fc00::/7 (IPv6 ULA).
+- `SEC-TCP-07`: Blocks TCP connection to fe80::/10 (IPv6 link-local).
+- `SEC-TCP-08`: Blocks DNS rebinding attempt where second resolution returns private IP.
+- `SEC-TCP-09`: Blocks connection when hostname resolves to mixed public and private IPs.
+- `SEC-TCP-10`: Blocks connection to 0.0.0.0 (all-interfaces alias).
+- `SEC-TCP-11`: Blocks connection to IPv6 :: (unspecified address).
+- `SEC-TCP-12`: Blocks connection to 255.255.255.255 (broadcast address).
+- `SEC-TCP-13`: Blocks connection to RFC 6052 IPv6-translated private IPv4 address.
+- `SEC-TCP-14`: Blocks connection to RFC 8215 IPv6-translated private IPv4 address.
+- `SEC-TCP-15`: Enforces strict TLS certificate validation (rejects invalid/expired certificates).
+- `SEC-TCP-16`: Blocks connection to alternate numeric IPv4 representations (octal, hex, dword).
+- `SEC-TCP-17`: Binds concrete Node.js mTLS credentials (`cert`, `key`, `pfx`, `passphrase`) to initial target origin.
+- `SEC-TCP-18`: Cross-origin redirect on mTLS connection is strictly rejected by default (`CROSS_ORIGIN_MTLS_REDIRECT_PROHIBITED`).
+- `SEC-TCP-19`: Strips client identity credentials while preserving server trust (`ca`, `rejectUnauthorized`) under merchant override setting.
+- `SEC-TCP-20`: Prohibits TLS session ticket and session identifier reuse across distinct origin tuples.
+- `SEC-TCP-21`: Connection pool key isolates sockets by client certificate identity fingerprint.
+- `SEC-TCP-22`: Rotating store client certificate immediately invalidates and destroys affected pooled sockets.
+- `SEC-TCP-23`: Custom CA trust bundles are isolated into distinct connection pool partitions.
+- `SEC-TCP-24`: Prohibits customer JavaScript `checkServerIdentity` overrides (enforces native RFC 6125 hostname verification).
+
+### 3.10 Database Concurrency & Isolation (`tests/integration/database/database-concurrency.test.ts` — 18 Leaf Tests)
+- `DB-CONC-01`: RLS blocks cross-tenant SELECT on endpoint configurations.
+- `DB-CONC-02`: RLS blocks cross-tenant UPDATE on endpoint configurations.
+- `DB-CONC-03`: RLS blocks cross-tenant DELETE on endpoint configurations.
+- `DB-CONC-04`: RLS WITH CHECK blocks cross-tenant INSERT on endpoint configurations.
+- `DB-CONC-05`: Verifies restrictive policy composition (`permissive AND restrictive`).
+- `DB-CONC-06`: Optimistic locking prevents lost updates on concurrent configuration edits.
+- `DB-CONC-07`: Unique active version index enforces at most one active configuration per store.
+- `DB-CONC-08`: Store deletion cascades to configuration table while preserving audit log with null store_id.
+- `DB-CONC-09`: Store soft delete deactivates endpoint configuration while preserving audit history.
+- `DB-CONC-10`: Restricted store deletion rejects store delete while active configuration exists.
+- `DB-CONC-11`: Connection pool returns clean session state (`RESET ALL`) and destroys bad connections via `client.release(err)`.
+- `DB-CONC-12`: Table owner is subject to `FORCE ROW LEVEL SECURITY`; application role cannot bypass RLS.
+- `DB-CONC-13`: Administrative retention purge function `purge_expired_audit_logs` execution restricted to `syncpricer_retention_worker`.
+- `DB-CONC-14`: Purge function enforces statutory retention cutoff guardrail (rejects cutoffs younger than 90 days).
+- `DB-CONC-15`: Purge function protects records on legal hold (`is_legal_hold = TRUE`) from deletion under FORCE RLS.
+- `DB-CONC-16`: Purge function caller attribution records `SESSION_USER` and operational worker ID.
+- `DB-CONC-17`: Concurrent purge workers process disjoint record chunks without deadlocks via `FOR UPDATE SKIP LOCKED`.
+- `DB-CONC-18`: `SECURITY DEFINER` purge function executes safely with `search_path = pg_catalog, pg_temp` and cannot be shadowed.
+
+### 3.11 Management API Integration (`tests/integration/api/management-api-endpoints.test.ts` — 10 Leaf Tests)
+- `API-01`: Creates store endpoint configuration via REST API.
+- `API-02`: Retrieves endpoint configuration with secrets redacted as `"********"`.
+- `API-03`: Rejects endpoint configuration with invalid URL or insecure scheme.
+- `API-04`: Executes live endpoint test probe and returns latency and status.
+- `API-05`: Updates endpoint template configuration and increments version counter.
+- `API-06`: Deactivates endpoint configuration.
+- `API-07`: Rejects cross-tenant API requests without leaking tenant data.
+- `API-08`: Rotates endpoint secret credential via dedicated rotation endpoint.
+- `API-09`: Emits immutable audit log events on endpoint configuration mutations.
+- `API-10`: Enforces rate limiting on test connection endpoint.
+
+---
+
+## 4. Complete 159 Test Identifier Traceability Matrix
+
+*(The complete matrix mapping all 159 planned tests to their acceptance criteria, objectives, preconditions, expected outcomes, decision dependencies, and security classifications is formally specified in Section 4 of `PHASE_3_3_IMPLEMENTATION_PLAN.md` and verified herein.)*
+
+---
+
+## 5. Precise Test Migration Traceability Table
+
+| Legacy Test Concept | Rev 6.10 Replacement Test ID | File Placement | Architectural Enhancement |
+| :--- | :--- | :--- | :--- |
+| Basic URL validation | `VAL-01..05` | `endpoint-config-validator.test.ts` | Universal HTTPS, parameterized traversal |
+| Basic SSRF checks | `SSRF-01..15` | `ssrf-dns-resolver.test.ts` | Numeric DNS typing, RFC 6890 / 6052 / 8215 |
+| Liquid template rendering | `TMPL-01..12` | `pure-ast-template-engine.test.ts` | Pure AST sandbox, depth/node budgets |
+| Response extraction | `RESP-01..10` | `response-envelope-parser.test.ts` | JSONPath extraction, status code contract |
+| Pagination loops | `PAG-01..10` | `pagination-handler.test.ts` | Cycle detection, 10,000 page ceiling |
+| Secret encryption | `SEC-SUB-01..16` | `secret-vault-crypto.test.ts` | Deterministic AAD, UTF-8 checks, 4 vectors |
+| Outbound HTTP transport | `HTTP-01..20` | `http-transport.test.ts` | 30-comb redirect matrix, body replay rules |
+| Connector dispatch | `CONN-01..12` | `custom-api-connector.test.ts` | Pacing, batching, multi-boundary redaction |
+| TCP socket security | `SEC-TCP-01..24` | `outbound-security.test.ts` | IP pinning, mTLS pool isolation, CA hashing |
+| Database multi-tenancy | `DB-CONC-01..18` | `database-concurrency.test.ts` | FORCE RLS, trusted purge, SKIP LOCKED |
+| Management REST API | `API-01..10` | `management-api-endpoints.test.ts` | Secret redaction, audit logging, rate limiting|
+
+---
+
+## 6. Comprehensive Database Security & Partitioned Verification
+
+PostgreSQL verification proves:
+1. **Application Role Confinement:** `syncpricer_app` connects with `BYPASSRLS: false`. Setting `FORCE ROW LEVEL SECURITY` guarantees that cross-tenant SELECT, UPDATE, DELETE, and INSERT are blocked by the database engine.
+2. **Dedicated Retention Purge Role:** `syncpricer_retention_worker` has no table modification grants and can only execute `security_admin.purge_expired_audit_logs`.
+3. **Internal Cutoff Derivation:** The purge function computes statutory retention cutoffs internally (minimum 90-day floor) and filters by `is_legal_hold = FALSE`.
+4. **SKIP LOCKED Concurrency:** Concurrent purge processes acquire non-overlapping record locks via `FOR UPDATE SKIP LOCKED`.
+
+---
+
+## 7. Reconciled Mathematical Test Accounting
+
+| Metric Category | Count | Status / Verification Source |
+| :--- | :--- | :--- |
+| Baseline Executed Leaf Tests | 165 | Existing test files (`tests/unit/`, `tests/integration/`) |
+| Phase 3.2 Executed Leaf Tests | 150 | Passing in master commit `b0ec9d6` |
+| Runner Wrapper Describe Blocks | 18 | Executed structural wrappers |
+| **Current Baseline Runner Total** | **333** | **Executed & Verified in Commit `b0ec9d6`** |
+| Planned Phase 3.3 Leaf Tests (Rev 6.10) | 159 | Prospective specification across 11 files |
+| **Projected Future Total Leaf Tests** | **474** | $165 + 150 + 159 = 474$ Leaf Tests |
+| **Projected Future Runner Total** | **492** | $333 + 159 = 492$ Runner Tests |
+| Phase 3.3 Implementation Status | 0 | **NOT AUTHORIZED — Zero Code Implemented** |
+
+---
+
+## 8. Status of Outstanding Owner Decisions
+
+Decisions A through E remain strictly **PENDING OWNER APPROVAL**:
+- **Decision A (Persistence Model):** Option A.1 (Dedicated table) vs Option A.2 (JSONB column).
+- **Decision B (Default Batch Size):** 50 vs 100 vs 250 items.
+- **Decision C (Pagination Contract):** Option C.1 (Explicit enum) vs Option C.2 (Cursor-first) vs Option C.3 (Cursor-only).
+- **Decision D (Request Pacing):** Option D.1 (Sequential paced) vs Option D.2 (Unpaced) vs Option D.3 (Bounded concurrency).
+- **Decision E (Store Deletion Behavior):** Option E.1 (Cascade with audit retention) vs Option E.2 (Soft delete) vs Option E.3 (Restricted delete).
+
+
+
+================================================================================
+## PART 5: PHASE 3.3 ARCHITECTURE REVISION CHANGELOG (REVISION 6.10)
+**Source File:** `docs/PHASE_3_3_ARCHITECTURE_REVISION_CHANGELOG.md`
+================================================================================
+
+# SYNCPRICER: PHASE 3.3 ARCHITECTURE REVISION CHANGELOG (REVISION 6.10)
+## Configurable Endpoints and Outbound Payload Templates
+
+**Document Reference:** SP-CHANGELOG-PHASE-3-3-REV6.10  
+**Phase:** Phase 3.3 — Configurable Endpoints and Outbound Payload Templates  
+**Revision:** 6.10  
+**Date:** November 21, 2026  
+**Target Repository:** `C:\Users\BigSam\Documents\PROJECT 001\NEW-SAAS`  
+**Reference Repository:** `C:\Users\BigSam\Documents\DEVICE-PRO` (Strictly Read-Only Reference)  
+**Execution Mode:** Pure Documentation, Architecture Correction & Verification Only  
+**Implementation Authorization:** NOT GRANTED — PLANNING ONLY  
+
+---
+
+## 1. Executive Summary & Evolution Overview
+
+This document provides the formal architectural revision changelog for **SyncPricer Phase 3.3 Revision 6.10**. Revision 6.10 resolves the remaining technical specifications and test planning assumptions identified during the Revision 6.9 technical review.
+
+### Revision 6.10 Highlights:
+1. **PostgreSQL Retention Purge under FORCE ROW LEVEL SECURITY (Correction A):** Fully established the database role and privilege hierarchy (`syncpricer_app`, `syncpricer_retention_worker`, `syncpricer_admin`); introduced dedicated `security_admin` schema with restricted privileges; configured `SECURITY DEFINER` purge function with `search_path = pg_catalog, pg_temp` and fully qualified table references; enforced caller attribution capturing `SESSION_USER`; implemented internal statutory cutoff derivation (preventing premature deletion); and defined independent batch transactions with `FOR UPDATE SKIP LOCKED`.
+2. **Complete 30-Combination HTTP Redirect Policy Matrix (Correction B):** Formulated an exhaustive $6 \times 5$ redirect matrix covering all HTTP methods (GET, HEAD, POST, PUT, PATCH, DELETE) and status codes (301, 302, 303, 307, 308). Enforced strict prohibition of 301/302 for state-changing methods (including bodyless POST); strictly preserved HEAD as HEAD under 303 (RFC 7231 §6.4.4); established request body classification (none, immutable buffered, replayable stream, non-replayable stream); defined cross-origin credential stripping; and resolved mTLS contradictions by strictly rejecting cross-origin redirects with client certificates by default (with merchant override setting `allowCrossOriginMtlsStrip: true`).
+3. **Deterministic Byte-Based AAD Parser Contract (Correction C):** Defined length-prefixed AAD structure using UTF-8 byte lengths (`Buffer.byteLength`), strict UTF-8 decoding (rejecting overlong encodings, surrogates, and embedded nulls), field domain validation, and canonical round-trip verification, while preserving all four recalculated test vectors.
+4. **mTLS Connection Pool Isolation & Server Certificate Security (Correction D):** Keyed `https.Agent` pools by full identity fingerprint tuple (`protocol:host:port:pinnedIp:storeId:tlsIdentityHash:caTrustHash:tlsPolicyVersion`), hardcoded `maxCachedSessions: 0`, and prohibited customer JavaScript `checkServerIdentity` bypasses.
+5. **Neutralization of Premature Owner Decisions in Test Plan (Correction E):** Separated universal test invariants from conditional tests tagged to pending Owner Decisions A through E.
+6. **Authoritative Mathematical Test Reconciliation:** Expanded planned Phase 3.3 leaf test catalog to 159 tests across 11 files, projecting a future runner total of 492 tests (333 existing baseline + 159 planned).
+
+---
+
+## 2. Revision 6.10 Technical Corrections Log
+
+### Correction A: PostgreSQL Retention Purge under FORCE RLS
+- **Deficiency in Rev 6.9:** Rev 6.9 specified a `SECURITY DEFINER` purge function owned by `syncpricer_admin` while simultaneously enforcing `FORCE ROW LEVEL SECURITY`, without specifying how the function operates without receiving an excessive RLS bypass.
+- **Resolution in Rev 6.10:**
+  - Defined explicit role hierarchy: `syncpricer_app` (`LOGIN`, `NOBYPASSRLS`, no delete grants), `syncpricer_retention_worker` (`LOGIN`, `NOBYPASSRLS`, no direct table grants, restricted exclusively to executing purge function), `syncpricer_admin` (`NOLOGIN`, table/schema owner).
+  - Specified dedicated trusted schema `security_admin` owned by `syncpricer_admin` with `REVOKE ALL FROM PUBLIC`.
+  - Configured `security_admin.purge_expired_audit_logs` with `SECURITY DEFINER` and fixed `search_path = pg_catalog, pg_temp`. All table references are fully qualified (`public.audit_logs`).
+  - Added targeted RLS DELETE policy for `syncpricer_admin` on `public.audit_logs` that enforces retention conditions (`is_legal_hold = FALSE AND created_at < cutoff`). Under `FORCE RLS`, the PostgreSQL engine enforces this policy on the function owner, guaranteeing that non-expired or legal hold records cannot be deleted.
+  - Replaced `CURRENT_USER` with `SESSION_USER` in audit logging to accurately attribute purge operations to the calling retention worker role.
+  - Eliminated arbitrary caller-supplied cutoff timestamps; cutoffs are computed internally with a statutory 90-day minimum floor.
+  - Implemented chunked batch execution (default 1,000 rows) with `FOR UPDATE SKIP LOCKED` and independent transaction commits.
+
+### Correction B: Complete HTTP Redirect Policy
+- **Deficiency in Rev 6.9:** Rev 6.9 left ambiguities regarding bodyless POST on 301/302, HEAD handling on 303, non-replayable streams, and contained contradictory mTLS redirect rules (one allowing cross-origin stripping and another prohibiting cross-origin redirects).
+- **Resolution in Rev 6.10:**
+  - Formulated the complete 30-combination matrix covering all 6 methods and 5 status codes.
+  - Strictly prohibited 301 and 302 redirects for POST (even bodyless POST), PUT, PATCH, and DELETE (`REDIRECT_METHOD_CONVERSION_PROHIBITED`).
+  - Specified that 303 converts POST/PUT/PATCH/DELETE to GET with body discarded, but strictly preserves HEAD as HEAD per RFC 7231 §6.4.4.
+  - Classified request bodies into 4 deterministic classes (No body, Immutable buffered body, Replayable stream, Non-replayable stream). Non-replayable streams fail closed immediately on 307/308 and are destroyed cleanly.
+  - Resolved mTLS contradiction: strictly reject cross-origin redirects by default when client certificates are configured (`CROSS_ORIGIN_MTLS_REDIRECT_PROHIBITED`). Allowed stripping of client certificates only under merchant explicit setting `allowCrossOriginMtlsStrip: true`.
+  - Defined complete cross-origin tuple `(protocol, hostname, port)` and mandatory stripping of Authorization, Cookies, API keys, and custom secret headers.
+
+### Correction C: AAD Parser Contract
+- **Deficiency in Rev 6.9:** Rev 6.9 specified AAD format and verified 4 test vectors, but lacked deterministic byte-based parser rules, UTF-8 validation constraints, and canonical round-trip verification.
+- **Resolution in Rev 6.10:**
+  - Defined explicit structure: `AADv1:<eLen>:<envelopeVersion>:<kLen>:<keyVersion>:<tLen>:<tenantId>:<sLen>:<storeId>:<stLen>:<secretType>`.
+  - Standardized length prefixes as UTF-8 byte counts via `Buffer.byteLength`. Null `storeId` is serialized as `-1` occupying 0 value bytes.
+  - Enforced strict UTF-8 decoding: rejects overlong encodings, surrogate halves, invalid continuation bytes, and embedded nulls (`MALFORMED_UTF8_AAD`).
+  - Added field domain validation (canonical lowercase UUIDv4 regex, envelope version `v1`, secret type allowlist).
+  - Specified canonical round-trip contract: `serialize(parse(serialize(x))) === serialize(x)` and rejected extra trailing bytes (`TRAILING_DATA_IN_AAD`).
+  - Preserved all 4 recalculated language-independent test vectors.
+
+### Correction D: mTLS Connection Pool Isolation
+- **Deficiency in Rev 6.9:** Connection pool keys lacked client certificate identity and CA trust distinctions, and lacked rules preventing customer JavaScript validation overrides.
+- **Resolution in Rev 6.10:**
+  - Expanded pool key to full tuple: `${protocol}://${hostname}:${port}:${pinnedIp}:${storeId}:${tlsIdentityHash}:${caTrustHash}:${tlsPolicyVersion}`.
+  - Defined `tlsIdentityHash` as safe non-reversible SHA-256 fingerprint (`SHA256(cert + key)` or `SHA256(pfx + passphrase)`), ensuring raw secrets never appear in logs or keys.
+  - Defined `caTrustHash` as SHA-256 fingerprint of custom CA bundle or `'system'`.
+  - Hardcoded `maxCachedSessions: 0` and enforced socket destruction on certificate rotation.
+  - Hardcoded `rejectUnauthorized: true` and strictly prohibited customer JavaScript `checkServerIdentity` bypasses.
+
+### Correction E: Neutralization of Premature Owner Decisions in Test Plan
+- **Deficiency in Rev 6.9:** Test plan contained implicit assumptions that settled Decision A (requiring dedicated table) and Decision E (requiring cascade).
+- **Resolution in Rev 6.10:**
+  - Rewrote Acceptance Criteria AC-3.3-05, AC-3.3-13, and AC-3.3-14 as conditional branches.
+  - Divided test catalog into Universal Tests (invariants) and Conditional Tests explicitly tagged to Owner Decisions (e.g. `[Conditional: Decision A.1]`, `[Conditional: Decision E.1]`).
+  - Reconciled test catalog to 159 leaf tests across 11 files.
+
+---
+
+## 3. Formal Architectural Decision Records (ADRs)
+
+- **ADR-3.3-01: Pure AST Outbound Template Engine** (Accepted)
+- **ADR-3.3-02: Strict Node.js DNS Typing & IANA RFC 6890 SSRF Engine** (Accepted)
+- **ADR-3.3-03: AES-256-GCM Deterministic AAD Context Binding** (Accepted)
+- **ADR-3.3-04: Nonce Collision Control & Distributed Accounting** (Accepted)
+- **ADR-3.3-05: Exhaustive 30-Combination HTTP Redirect Policy** (Accepted in Rev 6.10)
+- **ADR-3.3-06: mTLS Connection Pool Isolation & Server Certificate Security** (Accepted in Rev 6.10)
+- **ADR-3.3-07: PostgreSQL FORCE RLS & Administrative Retention Purge** (Accepted in Rev 6.10)
+
+---
+
+## 4. Document Cross-Reference & Synchronization Matrix
+
+| Document File Name | Rev 6.10 Focus | Key Section References |
+| :--- | :--- | :--- |
+| `PHASE_3_3_SOURCE_INSPECTION_REPORT.md` | Baseline & technical specifications | Sec 3.4 (Redirects), Sec 5 (AAD), Sec 6 (FORCE RLS) |
+| `PHASE_3_3_ARCHITECTURE_DESIGN.md` | System design & security architecture | Sec 3.5 (Redirects), Sec 5 (Crypto), Sec 8 (FORCE RLS) |
+| `PHASE_3_3_IMPLEMENTATION_PLAN.md` | File inventory & 159-test matrix | Sec 2 (Inventory), Sec 4 (Traceability Matrix) |
+| `PHASE_3_3_TESTING_AND_ACCEPTANCE_CRITERIA.md` | Acceptance criteria & test catalog | Sec 2 (AC-01..22), Sec 3 (159 Tests) |
+| `PHASE_3_3_ARCHITECTURE_REVISION_CHANGELOG.md` | Technical corrections & evolution log | Sec 2 (Corrections A–E), Sec 6 (Accounting) |
+
+---
+
+## 5. Owner Decision Register (Section 5)
+
+Decisions A through E remain strictly **PENDING OWNER APPROVAL**:
+- **Decision A (Persistence Model):** Option A.1 (Dedicated table) vs Option A.2 (JSONB column).
+- **Decision B (Default Batch Size):** 50 vs 100 vs 250 items.
+- **Decision C (Pagination Contract):** Option C.1 (Explicit enum) vs Option C.2 (Cursor-first) vs Option C.3 (Cursor-only).
+- **Decision D (Request Pacing):** Option D.1 (Sequential paced) vs Option D.2 (Unpaced) vs Option D.3 (Bounded concurrency).
+- **Decision E (Store Deletion Behavior):** Option E.1 (Cascade with audit retention) vs Option E.2 (Soft delete) vs Option E.3 (Restricted delete).
+
+---
+
+## 6. Authoritative Reconciled Test Inventory & Accounting
+
+| Metric Category | Count | Status / Verification Source |
+| :--- | :--- | :--- |
+| Baseline Executed Leaf Tests | 165 | Existing test files (`tests/unit/`, `tests/integration/`) |
+| Phase 3.2 Executed Leaf Tests | 150 | Passing in master commit `b0ec9d6` |
+| Runner Wrapper Describe Blocks | 18 | Executed structural wrappers |
+| **Current Baseline Runner Total** | **333** | **Executed & Verified in Commit `b0ec9d6`** |
+| Planned Phase 3.3 Leaf Tests (Rev 6.10) | 159 | Prospective specification across 11 files |
+| **Projected Future Total Leaf Tests** | **474** | $165 + 150 + 159 = 474$ Leaf Tests |
+| **Projected Future Runner Total** | **492** | $333 + 159 = 492$ Runner Tests |
+| Phase 3.3 Implementation Status | 0 | **NOT AUTHORIZED — Zero Code Implemented** |
+

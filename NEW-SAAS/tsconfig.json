@@ -1,0 +1,39 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "lib": ["ES2022"],
+    "strict": true,
+    "esModuleInterop": true,
+    "skipLibCheck": true,
+    "forceConsistentCasingInFileNames": true,
+    "resolveJsonModule": true,
+    "noEmit": true,
+    "allowImportingTsExtensions": true,
+    "declaration": true,
+    "declarationMap": true,
+    "sourceMap": true,
+    "outDir": "./dist",
+    "rootDir": "./",
+    "baseUrl": "./",
+    "paths": {
+      "@syncpricer/database": ["packages/database/src/index.ts"],
+      "@syncpricer/engine": ["packages/engine/src/index.ts"],
+      "@syncpricer/connectors": ["packages/connectors/src/index.ts"],
+      "@syncpricer/billing": ["packages/billing/src/index.ts"]
+    }
+  },
+  "include": [
+    "apps/**/*",
+    "packages/**/*",
+    "workers/**/*",
+    "tests/**/*"
+  ],
+  "exclude": [
+    "node_modules",
+    "dist",
+    "coverage"
+  ]
+}
+

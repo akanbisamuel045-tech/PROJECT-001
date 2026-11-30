@@ -1,0 +1,1449 @@
+# SYNCPRICER PHASE 3.3 — REVISION 6.27 SECURITY & ARCHITECTURE RECONCILIATION EVIDENCE REPORT
+
+**Report ID:** SP-REPORT-PHASE-3-3-REV6.27  
+**Date:** November 25, 2026  
+**Authorization Mode:** Documentation & Architecture Specification Correction Only (**Implementation NOT Authorized**)  
+**Target Repo:** `C:\Users\BigSam\Documents\PROJECT 001\NEW-SAAS` (`master @ b0ec9d6`)  
+**Read-Only Reference Repo:** `C:\Users\BigSam\Documents\DEVICE-PRO` (`main @ d0c8c3e` — Untouched)  
+
+> [!CAUTION]
+> **DOCUMENTATION & ARCHITECTURE SPECIFICATION ONLY — IMPLEMENTATION NOT AUTHORIZED**  
+> Phase 3.3 implementation has **NOT** been authorized. Zero application source files, tests, database schemas, or migrations in `NEW-SAAS` have been implemented or executed. `C:\Users\BigSam\Documents\DEVICE-PRO` remains strictly untouched and read-only.
+
+---
+
+## 1. Executive Summary & Blocker Resolution Status
+
+Revision 6.27 completely re-engineered and reconciled the SyncPricer Phase 3.3 planning package after root-causing why prior Revision 6.25/6.26 scripts left stale Rev 6.18/6.21 SQL, contradictory redirect rules, broad `FOR ALL` / `USING (true)` RLS policies, and fabricated test inventories in disk documents. Every blocker raised in the independent Revision 6.26 review — and all 10 follow-up reconciliation items on Revision 6.27 — has been corrected across **8 synchronized Markdown documents** in **3 active mirror directories** (24 synchronized file instances; `Downloads` excluded per owner instruction), while the complete PostgreSQL security DDL + negative abuse suite compiled and executed cleanly in an isolated in-memory **PostgreSQL 18.6 WASM (`PGlite 0.5.16`)** instance (using the already-installed `@electric-sql/pglite` dependency with zero modifications to `NEW-SAAS`) alongside a read-only `npm test` run confirming the 28-file baseline (**333 passing, 0 failing across 19 suites**).
+
+| Review Finding | Root Cause in Rev 6.26 | Revision 6.27 Resolution | Verification Mode |
+| :--- | :--- | :--- | :--- |
+| **1. Direct App DML on `active_tenant_transactions`** | `syncpricer_app_user` could fabricate tenant rows directly | Revoked all direct DML; context bound strictly via `activate_tenant_context(claim_id, secret, required_scope)` from verified tombstones | Verified in PGlite PG 18.6 |
+| **2. Direct Tombstone `INSERT` & Token Format Gap** | Runtime roles could insert fake tombstones; `:` delimiter conflicted with scopes | Revoked all direct DML on `nonce_tombstones`; created strictly via `consume_sta_token()` with 13-part pipe-delimited `STA|v2|...` tokens, `issued_at` future/305s max-age bounds, constant-time HMAC, `key_id` lookup, `request_id` uniqueness, canonical scopes, no `'admin'` | Verified in PGlite PG 18.6 |
+| **3. Retention Direct `DELETE` / GUC Trust / `USING (true)`** | Worker had direct `DELETE` + caller-settable GUC + owner `USING (true)` + missing `FOR UPDATE` policy | Zero worker table DML; `purge_tenant_data_atomic()` derives tenant from signed claim, rejects `p_batch_limit` outside `1..5000`, checks `retention_policies`, purges via bounded CTEs across `price_history`, `scrape_jobs`, `sync_jobs`; added `FOR UPDATE (WITH CHECK (false))` lock policies; removed ALL `USING (true)` policies across entire schema | Verified in PGlite PG 18.6 |
+| **4. `public.users` Real Schema Mismatch** | Assumed direct `tenant_id` on `users`; `password_hash` not column-blocked | Modeled real global `users` + `tenant_memberships`; pre-tenant `authenticate_user_lookup()` only for `auth_service`; column `GRANT SELECT` excludes `password_hash` for `app_user` | Verified in PGlite PG 18.6 |
+| **5. Broad `FOR ALL` Policies & Missing `products` Price Isolation** | Combined unrelated actions; `price:write` could alter stock/metadata | Eliminated all `FOR ALL` policies; separated all 11+ permission families; added `GRANT UPDATE` column list + `enforce_product_update_column_scopes()` trigger isolating both `price:write` and `stock:write` | Verified in PGlite PG 18.6 |
+| **6. `syncpricer_audit_reader` Active While Decision E Pending** | Global audit policies active in default DDL | `syncpricer_audit_reader` kept strictly `NOLOGIN` with ZERO grants/policies; global read isolated to commented optional proposal | Verified in PGlite PG 18.6 |
+| **7. `xid8 -> xid` Narrowing Cast on `pg_prepared_xacts`** | Unsafe narrowing check despite `max_prepared_transactions = 0` | Removed narrowing cast; enforced `max_prepared_transactions = 0` via startup hook, in-function pruning guard, & monitoring | Verified in PGlite PG 18.6 |
+| **8. Stale Redirect / Payload / Baseline Test / Decision Docs** | Docs conflicted with `secure-transport.ts`, omitted concurrent worker memory, cited fake 10-file tests, drifted decisions | Reconciled 30-row matrix with `secure-transport.ts` L318–337, added 14 MB / 70 MB worker ceilings, restored exact 28-file / 315-leaf / 333-runner baseline (verified live via read-only `npm test`: 333 pass, 0 fail) & Decisions A–K | Verified live & on disk |
+
+---
+
+## 2. Re-Engineered PostgreSQL Security Model & Privilege Matrices
+
+### 2.1 Five-Role Architecture & Non-Interactive Service Login Clarification
+*(Directly reconciled between Architecture §8.3, Source §6.3, and executable DDL.)*
+- `syncpricer_schema_owner`: `NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS`. Owns schemas, tables, triggers, and `SECURITY DEFINER` functions. Holds zero broad `USING (true)` policies; when invoked outside an active `retention_purge` or `auth_lookup` transaction, `syncpricer_schema_owner` sees **0 rows** in `price_history`, `retention_policies`, `users`, and `tenant_memberships`.
+- `syncpricer_auth_service`: `LOGIN NOSUPERUSER ... NOINHERIT NOBYPASSRLS CONNECTION LIMIT 10`. Non-interactive backend service account (HBA-restricted TLS/mTLS + IAM/secrets manager rotation; human interactive `psql`/SSH shells prohibited). Only holds `EXECUTE` on `consume_sta_token` and `authenticate_user_lookup`.
+- `syncpricer_app_user`: `LOGIN NOSUPERUSER ... NOINHERIT NOBYPASSRLS CONNECTION LIMIT 100`. Non-interactive PgBouncer pool role. Holds zero direct DML on `security_admin.*` and zero `DELETE` on `price_history` / `audit_logs` / `system_audit_logs`.
+- `syncpricer_retention_worker`: `LOGIN NOSUPERUSER ... NOINHERIT NOBYPASSRLS CONNECTION LIMIT 5`. Non-interactive worker role. Holds zero direct table privileges on `public.*` or `security_admin.*`; only holds `EXECUTE` on `purge_tenant_data_atomic`, `prune_abandoned_tenant_contexts`, and `get_retention_purge_tenant_id`.
+- `syncpricer_audit_reader`: **`NOLOGIN NOSUPERUSER ... NOINHERIT NOBYPASSRLS`**. Zero schema `USAGE`, zero table grants, zero active RLS policies pending Owner Decision E.
+
+### 2.2 Complete Table & Command Privilege Matrix (All 17 Physical DDL Tables)
+| Schema & Table | `syncpricer_auth_service` | `syncpricer_app_user` | `syncpricer_retention_worker` | `syncpricer_audit_reader` | `syncpricer_schema_owner` (Only via `SECURITY DEFINER`) |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `security_admin.sta_signing_keys` | **NONE** | **NONE** | **NONE** | **NONE** | `SELECT` (gated by `SESSION_USER = 'syncpricer_auth_service'`) |
+| `security_admin.nonce_tombstones` | **NONE** | **NONE** | **NONE** | **NONE** | `SELECT, INSERT, UPDATE` (role-gated + immutable trigger) |
+| `security_admin.active_tenant_transactions` | **NONE** | **NONE** | **NONE** | **NONE** | `SELECT, INSERT, UPDATE (WITH CHECK false), DELETE` (role/xid8-gated) |
+| `security_admin.active_auth_lookups` | **NONE** | **NONE** | **NONE** | **NONE** | `SELECT, INSERT, DELETE` (`auth_service + xid8` gated) |
+| `public.tenants` | **NONE** | `SELECT` (`tenant:read`) | **NONE** | **NONE** | Owner (`FORCE RLS`, 0 policies) |
+| `public.users` | **NONE** (via `authenticate_user_lookup`) | `SELECT (id,email,first_name,last_name,is_email_verified,created_at)` (`user:read` + active membership) | **NONE** | **NONE** | `SELECT` (gated strictly by `get_auth_lookup_email()`) |
+| `public.tenant_memberships` | **NONE** | `SELECT` (`user:read`), `INSERT/UPDATE/DELETE` (`user:admin`) | **NONE** | **NONE** | `SELECT` (gated strictly by `get_auth_lookup_email()`) |
+| `public.stores` | **NONE** | `SELECT` (`store:read`), `INSERT/UPDATE/DELETE` (`store:write`) | **NONE** | **NONE** | Owner (`FORCE RLS`) |
+| `public.products` | **NONE** | `SELECT` (`product:read`), `INSERT` (`product:create`), `DELETE` (`product:delete`), Col `UPDATE` + column trigger | **NONE** | **NONE** | Owner (`FORCE RLS`) |
+| `public.price_history` | **NONE** | `SELECT` (`product:read`), `INSERT` (`price:write`) | **NONE** | **NONE** | `SELECT, UPDATE (WITH CHECK false), DELETE` (gated by `get_retention_purge_tenant_id()` & `!is_legal_hold`) |
+| `public.competitor_urls` | **NONE** | `SELECT` (`competitor:read`), `INSERT/UPDATE/DELETE` (`competitor:write`) | **NONE** | **NONE** | Owner (`FORCE RLS`) |
+| `public.scrape_jobs` | **NONE** | `SELECT` (`job:read` OR `job:manage`), `INSERT/UPDATE` (`job:manage`) | **NONE** | **NONE** | `SELECT, UPDATE (WITH CHECK false), DELETE` (gated by `get_retention_purge_tenant_id()` & `!is_legal_hold`) |
+| `public.sync_jobs` | **NONE** | `SELECT` (`job:read` OR `job:manage`), `INSERT/UPDATE` (`job:manage`) | **NONE** | **NONE** | `SELECT, UPDATE (WITH CHECK false), DELETE` (gated by `get_retention_purge_tenant_id()` & `!is_legal_hold`) |
+| `public.store_field_mappings` | **NONE** | `SELECT` (`mapping:read`), `INSERT/UPDATE/DELETE` (`mapping:manage`) | **NONE** | **NONE** | Owner (`FORCE RLS`) |
+| `public.audit_logs` | **NONE** | `SELECT` (`audit:read`), `INSERT` (`audit:write`) | **NONE** | **NONE** | Owner (`FORCE RLS`) |
+| `public.system_audit_logs` | **NONE** | `INSERT` (`audit:write`) | **NONE** | **NONE** | `INSERT` (gated `tenant_id = get_retention_purge_tenant_id()`) |
+| `public.retention_policies` | **NONE** | `SELECT` (`retention:read`), `INSERT/UPDATE` (`retention:admin`) | **NONE** | **NONE** | `SELECT` (gated `tenant_id = get_retention_purge_tenant_id()`) |
+
+*(Note: All remaining 9 baseline Stage 1–3.2 `schema.sql` tables — `product_categories`, `product_brands`, `import_batches`, `import_batch_rows`, `import_snapshots`, `api_keys`, `product_store_mappings`, `webhook_subscriptions`, `webhook_deliveries` — plus Decision A.1 provisional `store_endpoint_configurations` are explicitly scheduled for upgrade in Migration `004` upon implementation authorization.)*
+
+---
+
+## 3. Complete Executable SQL Schema, Roles, Functions & RLS Specification
+
+```sql
+CREATE EXTENSION IF NOT EXISTS pgcrypto;
+CREATE SCHEMA IF NOT EXISTS security_admin;
+
+-- 1. ROLES (Exact 5 Architecture Roles)
+DO $$ BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'syncpricer_schema_owner') THEN
+        CREATE ROLE syncpricer_schema_owner WITH NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'syncpricer_auth_service') THEN
+        CREATE ROLE syncpricer_auth_service WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS CONNECTION LIMIT 10;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'syncpricer_app_user') THEN
+        CREATE ROLE syncpricer_app_user WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS CONNECTION LIMIT 100;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'syncpricer_retention_worker') THEN
+        CREATE ROLE syncpricer_retention_worker WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS CONNECTION LIMIT 5;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'syncpricer_audit_reader') THEN
+        CREATE ROLE syncpricer_audit_reader WITH NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;
+    END IF;
+END $$;
+
+REVOKE ALL ON SCHEMA public, security_admin FROM PUBLIC;
+GRANT USAGE ON SCHEMA public TO syncpricer_app_user, syncpricer_retention_worker, syncpricer_auth_service, syncpricer_schema_owner;
+GRANT USAGE ON SCHEMA security_admin TO syncpricer_app_user, syncpricer_retention_worker, syncpricer_auth_service, syncpricer_schema_owner;
+GRANT ALL ON SCHEMA public, security_admin TO syncpricer_schema_owner;
+
+ALTER DEFAULT PRIVILEGES FOR ROLE syncpricer_schema_owner IN SCHEMA public REVOKE ALL ON TABLES FROM PUBLIC;
+ALTER DEFAULT PRIVILEGES FOR ROLE syncpricer_schema_owner IN SCHEMA public REVOKE ALL ON FUNCTIONS FROM PUBLIC;
+ALTER DEFAULT PRIVILEGES FOR ROLE syncpricer_schema_owner IN SCHEMA security_admin REVOKE ALL ON TABLES FROM PUBLIC;
+ALTER DEFAULT PRIVILEGES FOR ROLE syncpricer_schema_owner IN SCHEMA security_admin REVOKE ALL ON FUNCTIONS FROM PUBLIC;
+
+-- 2. SECURITY_ADMIN INFRASTRUCTURE TABLES
+CREATE TABLE security_admin.sta_signing_keys (
+    key_id text PRIMARY KEY,
+    key_secret bytea NOT NULL,
+    algorithm text NOT NULL DEFAULT 'sha256',
+    status text NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'retiring', 'retired')),
+    activated_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    retire_after timestamptz,
+    retired_at timestamptz,
+    created_at timestamptz NOT NULL DEFAULT clock_timestamp()
+);
+ALTER TABLE security_admin.sta_signing_keys OWNER TO syncpricer_schema_owner;
+ALTER TABLE security_admin.sta_signing_keys ENABLE ROW LEVEL SECURITY;
+ALTER TABLE security_admin.sta_signing_keys FORCE ROW LEVEL SECURITY;
+REVOKE ALL ON TABLE security_admin.sta_signing_keys FROM PUBLIC, syncpricer_auth_service, syncpricer_app_user, syncpricer_retention_worker, syncpricer_audit_reader;
+GRANT SELECT ON TABLE security_admin.sta_signing_keys TO syncpricer_schema_owner;
+CREATE POLICY sta_keys_owner_select ON security_admin.sta_signing_keys FOR SELECT TO syncpricer_schema_owner
+    USING (SESSION_USER = 'syncpricer_auth_service');
+
+CREATE TABLE security_admin.nonce_tombstones (
+    nonce text PRIMARY KEY,
+    claim_id uuid UNIQUE NOT NULL,
+    request_id uuid UNIQUE NOT NULL,
+    key_id text NOT NULL,
+    tenant_id uuid NOT NULL,
+    worker_subject text NOT NULL,
+    operation_class text NOT NULL CHECK (operation_class IN ('app_transaction', 'background_job', 'retention_purge')),
+    granted_scopes text[] NOT NULL,
+    token_hash text NOT NULL,
+    secret_hash bytea NOT NULL,
+    expires_at timestamptz NOT NULL,
+    consumed_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    activated_xact_id xid8 UNIQUE,
+    activated_at timestamptz
+);
+ALTER TABLE security_admin.nonce_tombstones OWNER TO syncpricer_schema_owner;
+ALTER TABLE security_admin.nonce_tombstones ENABLE ROW LEVEL SECURITY;
+ALTER TABLE security_admin.nonce_tombstones FORCE ROW LEVEL SECURITY;
+REVOKE ALL ON TABLE security_admin.nonce_tombstones FROM PUBLIC, syncpricer_auth_service, syncpricer_app_user, syncpricer_retention_worker, syncpricer_audit_reader;
+GRANT SELECT, INSERT, UPDATE ON TABLE security_admin.nonce_tombstones TO syncpricer_schema_owner;
+CREATE POLICY tombstones_owner_select ON security_admin.nonce_tombstones FOR SELECT TO syncpricer_schema_owner
+    USING (SESSION_USER IN ('syncpricer_auth_service', 'syncpricer_app_user', 'syncpricer_retention_worker'));
+CREATE POLICY tombstones_owner_insert ON security_admin.nonce_tombstones FOR INSERT TO syncpricer_schema_owner
+    WITH CHECK (SESSION_USER = 'syncpricer_auth_service');
+CREATE POLICY tombstones_owner_update ON security_admin.nonce_tombstones FOR UPDATE TO syncpricer_schema_owner
+    USING (SESSION_USER IN ('syncpricer_app_user', 'syncpricer_retention_worker'))
+    WITH CHECK (SESSION_USER IN ('syncpricer_app_user', 'syncpricer_retention_worker') AND activated_xact_id IS NOT NULL);
+
+CREATE OR REPLACE FUNCTION security_admin.fn_protect_nonce_tombstones()
+RETURNS trigger
+LANGUAGE plpgsql
+SET search_path = pg_catalog
+AS $$
+BEGIN
+    IF TG_OP IN ('DELETE', 'TRUNCATE') THEN
+        RAISE EXCEPTION 'TOMBSTONE_DELETION_PROHIBITED: security_admin.nonce_tombstones is permanently append-only'
+            USING ERRCODE = '42501';
+    END IF;
+    IF TG_OP = 'UPDATE' THEN
+        IF OLD.activated_xact_id IS NOT NULL OR OLD.activated_at IS NOT NULL THEN
+            RAISE EXCEPTION 'TOMBSTONE_ALREADY_ACTIVATED: Single-use activation fields are immutable once stamped'
+                USING ERRCODE = '42501';
+        END IF;
+        IF NEW.nonce IS DISTINCT FROM OLD.nonce
+           OR NEW.claim_id IS DISTINCT FROM OLD.claim_id
+           OR NEW.request_id IS DISTINCT FROM OLD.request_id
+           OR NEW.key_id IS DISTINCT FROM OLD.key_id
+           OR NEW.tenant_id IS DISTINCT FROM OLD.tenant_id
+           OR NEW.worker_subject IS DISTINCT FROM OLD.worker_subject
+           OR NEW.operation_class IS DISTINCT FROM OLD.operation_class
+           OR NEW.granted_scopes IS DISTINCT FROM OLD.granted_scopes
+           OR NEW.token_hash IS DISTINCT FROM OLD.token_hash
+           OR NEW.secret_hash IS DISTINCT FROM OLD.secret_hash
+           OR NEW.expires_at IS DISTINCT FROM OLD.expires_at
+           OR NEW.consumed_at IS DISTINCT FROM OLD.consumed_at
+           OR NEW.activated_xact_id IS NULL
+           OR NEW.activated_at IS NULL THEN
+            RAISE EXCEPTION 'TOMBSTONE_TAMPERING_PROHIBITED: Immutable tombstone claim attributes cannot be altered'
+                USING ERRCODE = '42501';
+        END IF;
+    END IF;
+    RETURN NEW;
+END;
+$$;
+ALTER FUNCTION security_admin.fn_protect_nonce_tombstones() OWNER TO syncpricer_schema_owner;
+CREATE TRIGGER trg_protect_tombstones_dml BEFORE UPDATE OR DELETE ON security_admin.nonce_tombstones
+    FOR EACH ROW EXECUTE FUNCTION security_admin.fn_protect_nonce_tombstones();
+CREATE TRIGGER trg_protect_tombstones_truncate BEFORE TRUNCATE ON security_admin.nonce_tombstones
+    FOR EACH STATEMENT EXECUTE FUNCTION security_admin.fn_protect_nonce_tombstones();
+
+CREATE UNLOGGED TABLE security_admin.active_tenant_transactions (
+    xact_id xid8 PRIMARY KEY,
+    claim_id uuid UNIQUE NOT NULL,
+    backend_pid integer NOT NULL,
+    tenant_id uuid NOT NULL,
+    worker_subject text NOT NULL,
+    operation_class text NOT NULL CHECK (operation_class IN ('app_transaction', 'background_job', 'retention_purge')),
+    granted_scopes text[] NOT NULL,
+    registered_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    expires_at timestamptz NOT NULL
+);
+ALTER TABLE security_admin.active_tenant_transactions OWNER TO syncpricer_schema_owner;
+ALTER TABLE security_admin.active_tenant_transactions ENABLE ROW LEVEL SECURITY;
+ALTER TABLE security_admin.active_tenant_transactions FORCE ROW LEVEL SECURITY;
+REVOKE ALL ON TABLE security_admin.active_tenant_transactions FROM PUBLIC, syncpricer_app_user, syncpricer_auth_service, syncpricer_retention_worker, syncpricer_audit_reader;
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE security_admin.active_tenant_transactions TO syncpricer_schema_owner;
+CREATE POLICY active_tx_owner_select ON security_admin.active_tenant_transactions FOR SELECT TO syncpricer_schema_owner
+    USING (xact_id = pg_current_xact_id_if_assigned() OR (SESSION_USER = 'syncpricer_retention_worker' AND current_setting('max_prepared_transactions')::integer = 0));
+CREATE POLICY active_tx_owner_insert ON security_admin.active_tenant_transactions FOR INSERT TO syncpricer_schema_owner
+    WITH CHECK (SESSION_USER IN ('syncpricer_app_user', 'syncpricer_retention_worker') AND xact_id = pg_current_xact_id_if_assigned());
+CREATE POLICY active_tx_owner_update_lock ON security_admin.active_tenant_transactions FOR UPDATE TO syncpricer_schema_owner
+    USING (SESSION_USER = 'syncpricer_retention_worker' AND current_setting('max_prepared_transactions')::integer = 0)
+    WITH CHECK (false);
+CREATE POLICY active_tx_owner_delete ON security_admin.active_tenant_transactions FOR DELETE TO syncpricer_schema_owner
+    USING ((SESSION_USER = 'syncpricer_app_user' AND xact_id = pg_current_xact_id_if_assigned()) OR (SESSION_USER = 'syncpricer_retention_worker' AND current_setting('max_prepared_transactions')::integer = 0));
+
+CREATE UNLOGGED TABLE security_admin.active_auth_lookups (
+    xact_id xid8 PRIMARY KEY,
+    backend_pid integer NOT NULL,
+    normalized_email text NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT clock_timestamp()
+);
+ALTER TABLE security_admin.active_auth_lookups OWNER TO syncpricer_schema_owner;
+ALTER TABLE security_admin.active_auth_lookups ENABLE ROW LEVEL SECURITY;
+ALTER TABLE security_admin.active_auth_lookups FORCE ROW LEVEL SECURITY;
+REVOKE ALL ON TABLE security_admin.active_auth_lookups FROM PUBLIC, syncpricer_app_user, syncpricer_auth_service, syncpricer_retention_worker, syncpricer_audit_reader;
+GRANT SELECT, INSERT, DELETE ON TABLE security_admin.active_auth_lookups TO syncpricer_schema_owner;
+CREATE POLICY auth_lookup_owner_select ON security_admin.active_auth_lookups FOR SELECT TO syncpricer_schema_owner
+    USING (SESSION_USER = 'syncpricer_auth_service' AND xact_id = pg_current_xact_id_if_assigned());
+CREATE POLICY auth_lookup_owner_insert ON security_admin.active_auth_lookups FOR INSERT TO syncpricer_schema_owner
+    WITH CHECK (SESSION_USER = 'syncpricer_auth_service' AND xact_id = pg_current_xact_id_if_assigned());
+CREATE POLICY auth_lookup_owner_delete ON security_admin.active_auth_lookups FOR DELETE TO syncpricer_schema_owner
+    USING (SESSION_USER = 'syncpricer_auth_service' AND xact_id = pg_current_xact_id_if_assigned());
+
+-- 3. CORE HELPER & CRYPTO FUNCTIONS
+CREATE OR REPLACE FUNCTION security_admin.constant_time_bytea_equals(p_a bytea, p_b bytea)
+RETURNS boolean
+LANGUAGE plpgsql
+IMMUTABLE STRICT
+SET search_path = pg_catalog
+AS $$
+DECLARE
+    v_len integer;
+    v_diff integer := 0;
+    i integer;
+BEGIN
+    v_len := octet_length(p_a);
+    IF v_len <> octet_length(p_b) THEN
+        RETURN false;
+    END IF;
+    FOR i IN 0 .. (v_len - 1) LOOP
+        v_diff := v_diff | (get_byte(p_a, i) # get_byte(p_b, i));
+    END LOOP;
+    RETURN v_diff = 0;
+END;
+$$;
+ALTER FUNCTION security_admin.constant_time_bytea_equals(bytea, bytea) OWNER TO syncpricer_schema_owner;
+REVOKE ALL ON FUNCTION security_admin.constant_time_bytea_equals(bytea, bytea) FROM PUBLIC;
+
+CREATE OR REPLACE FUNCTION security_admin.get_current_tenant_id()
+RETURNS uuid
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = pg_catalog, security_admin
+AS $$
+    SELECT tenant_id
+    FROM security_admin.active_tenant_transactions
+    WHERE xact_id = pg_current_xact_id_if_assigned()
+      AND operation_class IN ('app_transaction', 'background_job')
+      AND expires_at >= clock_timestamp();
+$$;
+ALTER FUNCTION security_admin.get_current_tenant_id() OWNER TO syncpricer_schema_owner;
+REVOKE ALL ON FUNCTION security_admin.get_current_tenant_id() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION security_admin.get_current_tenant_id() TO syncpricer_app_user, syncpricer_schema_owner;
+
+CREATE OR REPLACE FUNCTION security_admin.has_current_scope(p_scope text)
+RETURNS boolean
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = pg_catalog, security_admin
+AS $$
+    SELECT EXISTS (
+        SELECT 1
+        FROM security_admin.active_tenant_transactions
+        WHERE xact_id = pg_current_xact_id_if_assigned()
+          AND operation_class IN ('app_transaction', 'background_job')
+          AND expires_at >= clock_timestamp()
+          AND p_scope = ANY(granted_scopes)
+    );
+$$;
+ALTER FUNCTION security_admin.has_current_scope(text) OWNER TO syncpricer_schema_owner;
+REVOKE ALL ON FUNCTION security_admin.has_current_scope(text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION security_admin.has_current_scope(text) TO syncpricer_app_user, syncpricer_schema_owner;
+
+CREATE OR REPLACE FUNCTION security_admin.get_retention_purge_tenant_id()
+RETURNS uuid
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = pg_catalog, security_admin
+AS $$
+    SELECT tenant_id
+    FROM security_admin.active_tenant_transactions
+    WHERE xact_id = pg_current_xact_id_if_assigned()
+      AND operation_class = 'retention_purge'
+      AND 'retention:purge' = ANY(granted_scopes)
+      AND expires_at >= clock_timestamp();
+$$;
+ALTER FUNCTION security_admin.get_retention_purge_tenant_id() OWNER TO syncpricer_schema_owner;
+REVOKE ALL ON FUNCTION security_admin.get_retention_purge_tenant_id() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION security_admin.get_retention_purge_tenant_id() TO syncpricer_retention_worker, syncpricer_schema_owner;
+
+CREATE OR REPLACE FUNCTION security_admin.get_auth_lookup_email()
+RETURNS text
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = pg_catalog, security_admin
+AS $$
+    SELECT normalized_email
+    FROM security_admin.active_auth_lookups
+    WHERE xact_id = pg_current_xact_id_if_assigned()
+      AND SESSION_USER = 'syncpricer_auth_service';
+$$;
+ALTER FUNCTION security_admin.get_auth_lookup_email() OWNER TO syncpricer_schema_owner;
+REVOKE ALL ON FUNCTION security_admin.get_auth_lookup_email() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION security_admin.get_auth_lookup_email() TO syncpricer_schema_owner;
+
+CREATE OR REPLACE FUNCTION security_admin.authenticate_user_lookup(p_email text)
+RETURNS TABLE (
+    out_user_id uuid,
+    out_email text,
+    out_password_hash text,
+    out_is_email_verified boolean,
+    out_memberships jsonb
+)
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog, security_admin, public
+AS $$
+DECLARE
+    v_norm_email text;
+    v_xact xid8;
+    v_user RECORD;
+    v_memberships jsonb;
+BEGIN
+    IF SESSION_USER <> 'syncpricer_auth_service' THEN
+        RAISE EXCEPTION 'SECURITY_VIOLATION: Role % cannot perform authentication lookup', SESSION_USER
+            USING ERRCODE = '42501';
+    END IF;
+    IF p_email IS NULL OR btrim(p_email) = '' THEN
+        RAISE EXCEPTION 'AUTH_INVALID_EMAIL' USING ERRCODE = '22023';
+    END IF;
+
+    v_norm_email := lower(btrim(p_email));
+    v_xact := pg_current_xact_id();
+
+    INSERT INTO security_admin.active_auth_lookups (xact_id, backend_pid, normalized_email)
+    VALUES (v_xact, pg_backend_pid(), v_norm_email)
+    ON CONFLICT (xact_id) DO UPDATE SET normalized_email = EXCLUDED.normalized_email;
+
+    SELECT u.id, u.email::text, u.password_hash::text, u.is_email_verified
+    INTO v_user
+    FROM public.users u
+    WHERE lower(u.email) = v_norm_email;
+
+    IF FOUND THEN
+        SELECT COALESCE(
+            jsonb_agg(jsonb_build_object('tenant_id', tm.tenant_id, 'role', tm.role) ORDER BY tm.tenant_id),
+            '[]'::jsonb
+        )
+        INTO v_memberships
+        FROM public.tenant_memberships tm
+        WHERE tm.user_id = v_user.id AND tm.is_active = true;
+    END IF;
+
+    DELETE FROM security_admin.active_auth_lookups WHERE xact_id = v_xact;
+
+    IF v_user.id IS NOT NULL THEN
+        RETURN QUERY SELECT v_user.id, v_user.email, v_user.password_hash, v_user.is_email_verified, v_memberships;
+    END IF;
+END;
+$$;
+ALTER FUNCTION security_admin.authenticate_user_lookup(text) OWNER TO syncpricer_schema_owner;
+REVOKE ALL ON FUNCTION security_admin.authenticate_user_lookup(text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION security_admin.authenticate_user_lookup(text) TO syncpricer_auth_service;
+
+-- 4. PHASE 1: TOKEN CONSUMPTION & TOMBSTONE CREATION
+CREATE OR REPLACE FUNCTION security_admin.consume_sta_token(
+    p_sta_token text,
+    p_request_id uuid
+)
+RETURNS TABLE (
+    out_claim_id uuid,
+    out_tenant_id uuid,
+    out_scope text,
+    out_authorization_secret bytea,
+    out_expires_at timestamptz
+)
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog, security_admin, public
+AS $$
+DECLARE
+    v_parts text[];
+    v_prefix text;
+    v_version text;
+    v_key_id text;
+    v_tenant_id uuid;
+    v_subject text;
+    v_cluster text;
+    v_db_name text;
+    v_op_class text;
+    v_scope_csv text;
+    v_scopes text[];
+    v_issued_at bigint;
+    v_expires_at bigint;
+    v_nonce text;
+    v_received_sig text;
+    v_payload text;
+    v_key_rec RECORD;
+    v_computed_sig bytea;
+    v_received_sig_bytes bytea;
+    v_claim_id uuid;
+    v_auth_secret bytea;
+    v_secret_hash bytea;
+    v_token_hash text;
+    v_constraint text;
+    v_allowed_scopes text[] := ARRAY[
+        'tenant:read', 'user:read', 'user:admin',
+        'product:read', 'product:create', 'price:write', 'stock:write', 'product:update', 'product:delete',
+        'store:read', 'store:write', 'mapping:read', 'mapping:manage',
+        'competitor:read', 'competitor:write', 'job:read', 'job:manage',
+        'audit:read', 'audit:write', 'retention:read', 'retention:admin', 'retention:purge'
+    ];
+    i integer;
+BEGIN
+    IF SESSION_USER <> 'syncpricer_auth_service' THEN
+        RAISE EXCEPTION 'SECURITY_VIOLATION: Role % is not authorized to consume STA tokens', SESSION_USER
+            USING ERRCODE = '42501';
+    END IF;
+
+    IF p_sta_token IS NULL OR p_request_id IS NULL THEN
+        RAISE EXCEPTION 'STA_MALFORMED_ENVELOPE: Token and request_id are required' USING ERRCODE = '22023';
+    END IF;
+    IF p_sta_token ~ '[[:cntrl:][:space:]]' THEN
+        RAISE EXCEPTION 'STA_MALFORMED_ENVELOPE: Control characters or whitespace prohibited' USING ERRCODE = '22023';
+    END IF;
+
+    -- Format: STA|v2|key_id|tenant_id|subject|cluster|db|op_class|scopes|issued_at|expires_at|nonce|sig_hex
+    v_parts := string_to_array(p_sta_token, '|');
+    IF array_length(v_parts, 1) IS DISTINCT FROM 13 THEN
+        RAISE EXCEPTION 'STA_MALFORMED_ENVELOPE: Expected 13 pipe-delimited fields' USING ERRCODE = '22023';
+    END IF;
+
+    v_prefix       := v_parts[1];
+    v_version      := v_parts[2];
+    v_key_id       := v_parts[3];
+    v_subject      := v_parts[5];
+    v_cluster      := v_parts[6];
+    v_db_name      := v_parts[7];
+    v_op_class     := v_parts[8];
+    v_scope_csv    := v_parts[9];
+    v_nonce        := v_parts[12];
+    v_received_sig := v_parts[13];
+
+    IF v_prefix <> 'STA' OR v_version <> 'v2' THEN
+        RAISE EXCEPTION 'STA_UNSUPPORTED_VERSION: Expected STA|v2' USING ERRCODE = '22023';
+    END IF;
+    IF v_key_id !~ '^[a-zA-Z0-9_-]{3,64}$' THEN
+        RAISE EXCEPTION 'STA_MALFORMED_KEY_ID' USING ERRCODE = '22023';
+    END IF;
+    IF v_parts[4] !~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN
+        RAISE EXCEPTION 'STA_INVALID_TENANT_UUID' USING ERRCODE = '22023';
+    END IF;
+    v_tenant_id := v_parts[4]::uuid;
+    IF v_subject !~ '^[a-zA-Z0-9_.:@-]{1,128}$' THEN
+        RAISE EXCEPTION 'STA_INVALID_SUBJECT' USING ERRCODE = '22023';
+    END IF;
+    IF v_cluster !~ '^[a-zA-Z0-9._-]{1,64}$' THEN
+        RAISE EXCEPTION 'STA_INVALID_CLUSTER_FIELD' USING ERRCODE = '22023';
+    END IF;
+    IF v_db_name !~ '^[a-zA-Z0-9_-]{1,63}$' THEN
+        RAISE EXCEPTION 'STA_INVALID_DATABASE_FIELD' USING ERRCODE = '22023';
+    END IF;
+    IF v_nonce !~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN
+        RAISE EXCEPTION 'STA_INVALID_NONCE' USING ERRCODE = '22023';
+    END IF;
+    IF v_parts[10] !~ '^[1-9][0-9]{8,12}$' OR v_parts[11] !~ '^[1-9][0-9]{8,12}$' THEN
+        RAISE EXCEPTION 'STA_INVALID_TIMESTAMPS' USING ERRCODE = '22023';
+    END IF;
+    v_issued_at := v_parts[10]::bigint;
+    v_expires_at := v_parts[11]::bigint;
+    IF v_expires_at <= v_issued_at OR (v_expires_at - v_issued_at) > 300 THEN
+        RAISE EXCEPTION 'STA_INVALID_TTL_BOUNDS' USING ERRCODE = '22023';
+    END IF;
+    IF v_received_sig !~ '^[0-9a-f]{64}$' THEN
+        RAISE EXCEPTION 'STA_MALFORMED_SIGNATURE' USING ERRCODE = '28000';
+    END IF;
+
+    -- Signed bytes = exact UTF-8 representation prior to final '|sig_hex' (length - 65)
+    v_payload := substring(p_sta_token FROM 1 FOR (char_length(p_sta_token) - 65));
+
+    -- Scope canonicalization & allowlist validation
+    IF v_scope_csv IS NULL OR v_scope_csv = '' THEN
+        RAISE EXCEPTION 'STA_EMPTY_SCOPE' USING ERRCODE = '22023';
+    END IF;
+    v_scopes := string_to_array(v_scope_csv, ',');
+    FOR i IN 1 .. array_length(v_scopes, 1) LOOP
+        IF NOT (v_scopes[i] = ANY(v_allowed_scopes)) THEN
+            RAISE EXCEPTION 'STA_PROHIBITED_SCOPE: %', v_scopes[i] USING ERRCODE = '42501';
+        END IF;
+        IF i > 1 AND NOT (convert_to(v_scopes[i-1], 'UTF8') < convert_to(v_scopes[i], 'UTF8')) THEN
+            RAISE EXCEPTION 'STA_NON_CANONICAL_SCOPE: Scopes must be strictly sorted and deduplicated' USING ERRCODE = '22023';
+        END IF;
+    END LOOP;
+
+    -- Operation class binding check
+    IF v_op_class = 'retention_purge' THEN
+        IF v_scopes <> ARRAY['retention:purge'] THEN
+            RAISE EXCEPTION 'STA_SCOPE_CLASS_MISMATCH: retention_purge may only hold retention:purge' USING ERRCODE = '42501';
+        END IF;
+    ELSIF v_op_class IN ('app_transaction', 'background_job') THEN
+        IF 'retention:purge' = ANY(v_scopes) THEN
+            RAISE EXCEPTION 'STA_SCOPE_CLASS_MISMATCH: operational tokens cannot carry retention:purge' USING ERRCODE = '42501';
+        END IF;
+    ELSE
+        RAISE EXCEPTION 'STA_INVALID_OP_CLASS: %', v_op_class USING ERRCODE = '22023';
+    END IF;
+
+    -- Signing key retrieval
+    SELECT key_secret, status, retire_after INTO v_key_rec
+    FROM security_admin.sta_signing_keys
+    WHERE key_id = v_key_id;
+
+    IF NOT FOUND OR v_key_rec.status = 'retired' OR (v_key_rec.retire_after IS NOT NULL AND clock_timestamp() > v_key_rec.retire_after) THEN
+        RAISE EXCEPTION 'UNKNOWN_OR_INACTIVE_AUTH_KEY: %', v_key_id USING ERRCODE = '28000';
+    END IF;
+
+    -- Constant-time HMAC-SHA256 verification
+    v_computed_sig := hmac(convert_to(v_payload, 'UTF8'), v_key_rec.key_secret, 'sha256');
+    v_received_sig_bytes := decode(v_received_sig, 'hex');
+    IF NOT security_admin.constant_time_bytea_equals(v_computed_sig, v_received_sig_bytes) THEN
+        RAISE EXCEPTION 'INVALID_STA_SIGNATURE' USING ERRCODE = '28000';
+    END IF;
+
+    -- Cluster, DB, and Timestamp checks AFTER cryptographic verification
+    IF v_cluster <> 'sp-db-cluster-primary' THEN
+        RAISE EXCEPTION 'TARGET_CLUSTER_MISMATCH: %', v_cluster USING ERRCODE = '28000';
+    END IF;
+    IF v_db_name <> current_database() THEN
+        RAISE EXCEPTION 'TARGET_DATABASE_MISMATCH: % <> %', v_db_name, current_database() USING ERRCODE = '28000';
+    END IF;
+    IF clock_timestamp() < (to_timestamp(v_issued_at) - INTERVAL '5 seconds') THEN
+        RAISE EXCEPTION 'STA_CLOCK_SKEW_FUTURE' USING ERRCODE = '28000';
+    END IF;
+    IF clock_timestamp() > (to_timestamp(v_issued_at) + INTERVAL '305 seconds') THEN
+        RAISE EXCEPTION 'STA_MAX_AGE_EXCEEDED' USING ERRCODE = '28000';
+    END IF;
+    IF clock_timestamp() > (to_timestamp(v_expires_at) + INTERVAL '5 seconds') THEN
+        RAISE EXCEPTION 'STA_TOKEN_EXPIRED' USING ERRCODE = '28000';
+    END IF;
+
+    -- Generate 256-bit proof-of-possession secret & permanent tombstone
+    v_claim_id := gen_random_uuid();
+    v_auth_secret := gen_random_bytes(32);
+    v_secret_hash := digest(v_auth_secret, 'sha256');
+    v_token_hash := encode(digest(convert_to(p_sta_token, 'UTF8'), 'sha256'), 'hex');
+
+    BEGIN
+        INSERT INTO security_admin.nonce_tombstones (
+            nonce, claim_id, request_id, key_id, tenant_id, worker_subject,
+            operation_class, granted_scopes, token_hash, secret_hash, expires_at
+        ) VALUES (
+            v_nonce, v_claim_id, p_request_id, v_key_id, v_tenant_id, v_subject,
+            v_op_class, v_scopes, v_token_hash, v_secret_hash, to_timestamp(v_expires_at)
+        );
+    EXCEPTION WHEN unique_violation THEN
+        GET STACKED DIAGNOSTICS v_constraint = CONSTRAINT_NAME;
+        IF v_constraint LIKE '%request_id%' THEN
+            RAISE EXCEPTION 'STA_REQUEST_ID_ALREADY_USED' USING ERRCODE = '23505';
+        ELSE
+            RAISE EXCEPTION 'STA_NONCE_ALREADY_CONSUMED' USING ERRCODE = '23505';
+        END IF;
+    END;
+
+    RETURN QUERY SELECT v_claim_id, v_tenant_id, v_scope_csv, v_auth_secret, to_timestamp(v_expires_at);
+END;
+$$;
+ALTER FUNCTION security_admin.consume_sta_token(text, uuid) OWNER TO syncpricer_schema_owner;
+REVOKE ALL ON FUNCTION security_admin.consume_sta_token(text, uuid) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION security_admin.consume_sta_token(text, uuid) TO syncpricer_auth_service;
+
+-- 5. PHASE 2: CONTEXT ACTIVATION & LIFECYCLE
+CREATE OR REPLACE FUNCTION security_admin.activate_tenant_context(
+    p_claim_id uuid,
+    p_authorization_secret bytea,
+    p_required_scope text DEFAULT NULL
+)
+RETURNS boolean
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog, security_admin, public
+AS $$
+DECLARE
+    v_rec RECORD;
+    v_current_xact xid8;
+    v_secret_digest bytea;
+BEGIN
+    IF SESSION_USER <> 'syncpricer_app_user' THEN
+        RAISE EXCEPTION 'SECURITY_VIOLATION: Role % cannot activate tenant context', SESSION_USER
+            USING ERRCODE = '42501';
+    END IF;
+
+    IF p_claim_id IS NULL OR p_authorization_secret IS NULL THEN
+        RAISE EXCEPTION 'STA_INVALID_ACTIVATION_PARAMS' USING ERRCODE = '22023';
+    END IF;
+
+    v_current_xact := pg_current_xact_id();
+    IF EXISTS (SELECT 1 FROM security_admin.active_tenant_transactions WHERE xact_id = v_current_xact) THEN
+        RAISE EXCEPTION 'TENANT_SWITCHING_PROHIBITED' USING ERRCODE = '42501';
+    END IF;
+
+    SELECT * INTO v_rec
+    FROM security_admin.nonce_tombstones
+    WHERE claim_id = p_claim_id
+    FOR UPDATE;
+
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'STA_CLAIM_NOT_FOUND' USING ERRCODE = '28000';
+    END IF;
+    IF v_rec.activated_xact_id IS NOT NULL THEN
+        RAISE EXCEPTION 'STA_CLAIM_ALREADY_ACTIVATED' USING ERRCODE = '28000';
+    END IF;
+    IF v_rec.operation_class NOT IN ('app_transaction', 'background_job') THEN
+        RAISE EXCEPTION 'STA_ROLE_OPERATION_MISMATCH' USING ERRCODE = '42501';
+    END IF;
+    IF array_length(v_rec.granted_scopes, 1) IS NULL OR array_length(v_rec.granted_scopes, 1) < 1 THEN
+        RAISE EXCEPTION 'STA_EMPTY_SCOPE' USING ERRCODE = '22023';
+    END IF;
+    IF p_required_scope IS NOT NULL AND NOT (p_required_scope = ANY(v_rec.granted_scopes)) THEN
+        RAISE EXCEPTION 'STA_MISSING_REQUIRED_SCOPE: Claim lacks required scope %', p_required_scope
+            USING ERRCODE = '42501';
+    END IF;
+
+    v_secret_digest := digest(p_authorization_secret, 'sha256');
+    IF NOT security_admin.constant_time_bytea_equals(v_secret_digest, v_rec.secret_hash) THEN
+        RAISE EXCEPTION 'STA_PROOF_FAILED' USING ERRCODE = '28000';
+    END IF;
+    IF clock_timestamp() > v_rec.expires_at THEN
+        RAISE EXCEPTION 'STA_CLAIM_EXPIRED' USING ERRCODE = '28000';
+    END IF;
+
+    UPDATE security_admin.nonce_tombstones
+    SET activated_xact_id = v_current_xact,
+        activated_at = clock_timestamp()
+    WHERE claim_id = p_claim_id;
+
+    INSERT INTO security_admin.active_tenant_transactions (
+        xact_id, claim_id, backend_pid, tenant_id, worker_subject, operation_class, granted_scopes, expires_at
+    ) VALUES (
+        v_current_xact, v_rec.claim_id, pg_backend_pid(), v_rec.tenant_id, v_rec.worker_subject,
+        v_rec.operation_class, v_rec.granted_scopes, v_rec.expires_at
+    );
+
+    RETURN true;
+END;
+$$;
+ALTER FUNCTION security_admin.activate_tenant_context(uuid, bytea, text) OWNER TO syncpricer_schema_owner;
+REVOKE ALL ON FUNCTION security_admin.activate_tenant_context(uuid, bytea, text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION security_admin.activate_tenant_context(uuid, bytea, text) TO syncpricer_app_user;
+
+CREATE OR REPLACE FUNCTION security_admin.end_tenant_transaction()
+RETURNS void
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog, security_admin
+AS $$
+BEGIN
+    DELETE FROM security_admin.active_tenant_transactions
+    WHERE xact_id = pg_current_xact_id_if_assigned();
+END;
+$$;
+ALTER FUNCTION security_admin.end_tenant_transaction() OWNER TO syncpricer_schema_owner;
+REVOKE ALL ON FUNCTION security_admin.end_tenant_transaction() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION security_admin.end_tenant_transaction() TO syncpricer_app_user;
+
+CREATE OR REPLACE FUNCTION security_admin.prune_abandoned_tenant_contexts()
+RETURNS integer
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog, security_admin
+AS $$
+DECLARE
+    v_pruned integer := 0;
+BEGIN
+    IF SESSION_USER <> 'syncpricer_retention_worker' THEN
+        RAISE EXCEPTION 'SECURITY_VIOLATION: Unauthorized caller %', SESSION_USER USING ERRCODE = '42501';
+    END IF;
+    IF current_setting('max_prepared_transactions')::integer <> 0 THEN
+        RAISE EXCEPTION 'PREPARED_TRANSACTIONS_ENABLED: Unsafe configuration, aborting pruning' USING ERRCODE = '55000';
+    END IF;
+
+    WITH dead AS (
+        SELECT att.xact_id
+        FROM security_admin.active_tenant_transactions att
+        LEFT JOIN pg_stat_activity psa ON att.backend_pid = psa.pid
+        WHERE (
+            pg_xact_status(att.xact_id) IN ('committed', 'aborted')
+            OR (
+                pg_xact_status(att.xact_id) IS NULL
+                AND psa.pid IS NULL
+                AND att.registered_at < (clock_timestamp() - INTERVAL '24 hours')
+            )
+        )
+        FOR UPDATE OF att SKIP LOCKED
+    ),
+    deleted AS (
+        DELETE FROM security_admin.active_tenant_transactions att
+        USING dead d
+        WHERE att.xact_id = d.xact_id
+        RETURNING att.xact_id
+    )
+    SELECT count(*) INTO v_pruned FROM deleted;
+    RETURN v_pruned;
+END;
+$$;
+ALTER FUNCTION security_admin.prune_abandoned_tenant_contexts() OWNER TO syncpricer_schema_owner;
+REVOKE ALL ON FUNCTION security_admin.prune_abandoned_tenant_contexts() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION security_admin.prune_abandoned_tenant_contexts() TO syncpricer_retention_worker;
+
+-- 6. ALL TENANT & SECURITY TABLES UNDER FORCE ROW LEVEL SECURITY
+CREATE TABLE public.tenants (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    slug varchar(64) UNIQUE NOT NULL,
+    name varchar(255) NOT NULL,
+    is_active boolean NOT NULL DEFAULT true,
+    created_at timestamptz NOT NULL DEFAULT clock_timestamp()
+);
+ALTER TABLE public.tenants OWNER TO syncpricer_schema_owner;
+ALTER TABLE public.tenants ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.tenants FORCE ROW LEVEL SECURITY;
+REVOKE ALL ON public.tenants FROM PUBLIC, syncpricer_auth_service, syncpricer_retention_worker, syncpricer_audit_reader;
+GRANT SELECT ON public.tenants TO syncpricer_app_user, syncpricer_schema_owner;
+CREATE POLICY tenants_select_app ON public.tenants FOR SELECT TO syncpricer_app_user
+    USING (id = security_admin.get_current_tenant_id() AND security_admin.has_current_scope('tenant:read'));
+
+CREATE TABLE public.users (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    email varchar(255) UNIQUE NOT NULL,
+    password_hash varchar(255) NOT NULL,
+    first_name varchar(100),
+    last_name varchar(100),
+    is_email_verified boolean NOT NULL DEFAULT false,
+    created_at timestamptz NOT NULL DEFAULT clock_timestamp()
+);
+ALTER TABLE public.users OWNER TO syncpricer_schema_owner;
+ALTER TABLE public.users ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.users FORCE ROW LEVEL SECURITY;
+REVOKE ALL ON public.users FROM PUBLIC, syncpricer_app_user, syncpricer_auth_service, syncpricer_retention_worker, syncpricer_audit_reader;
+-- Column-level SELECT on non-credential columns ONLY (password_hash excluded!)
+GRANT SELECT (id, email, first_name, last_name, is_email_verified, created_at) ON public.users TO syncpricer_app_user;
+GRANT SELECT, INSERT, UPDATE ON public.users TO syncpricer_schema_owner;
+
+CREATE TABLE public.tenant_memberships (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id uuid NOT NULL REFERENCES public.tenants(id) ON DELETE CASCADE,
+    user_id uuid NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
+    role text NOT NULL CHECK (role IN ('owner', 'admin', 'operator', 'viewer')),
+    is_active boolean NOT NULL DEFAULT true,
+    created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    UNIQUE (tenant_id, user_id)
+);
+ALTER TABLE public.tenant_memberships OWNER TO syncpricer_schema_owner;
+ALTER TABLE public.tenant_memberships ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.tenant_memberships FORCE ROW LEVEL SECURITY;
+REVOKE ALL ON public.tenant_memberships FROM PUBLIC, syncpricer_auth_service, syncpricer_retention_worker, syncpricer_audit_reader;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.tenant_memberships TO syncpricer_app_user, syncpricer_schema_owner;
+
+CREATE POLICY users_tenant_members_select ON public.users FOR SELECT TO syncpricer_app_user
+    USING (
+        security_admin.has_current_scope('user:read')
+        AND EXISTS (
+            SELECT 1 FROM public.tenant_memberships tm
+            WHERE tm.user_id = users.id
+              AND tm.tenant_id = security_admin.get_current_tenant_id()
+              AND tm.is_active = true
+        )
+    );
+-- Narrow, transaction-scoped global auth lookup policy ONLY for active lookup email (zero USING (true))
+CREATE POLICY users_auth_lookup_owner ON public.users FOR SELECT TO syncpricer_schema_owner
+    USING (lower(email) = security_admin.get_auth_lookup_email());
+
+CREATE POLICY memberships_select ON public.tenant_memberships FOR SELECT TO syncpricer_app_user
+    USING (tenant_id = security_admin.get_current_tenant_id() AND security_admin.has_current_scope('user:read'));
+CREATE POLICY memberships_insert ON public.tenant_memberships FOR INSERT TO syncpricer_app_user
+    WITH CHECK (tenant_id = security_admin.get_current_tenant_id() AND security_admin.has_current_scope('user:admin'));
+CREATE POLICY memberships_update ON public.tenant_memberships FOR UPDATE TO syncpricer_app_user
+    USING (tenant_id = security_admin.get_current_tenant_id() AND security_admin.has_current_scope('user:admin'))
+    WITH CHECK (tenant_id = security_admin.get_current_tenant_id() AND security_admin.has_current_scope('user:admin'));
+CREATE POLICY memberships_delete ON public.tenant_memberships FOR DELETE TO syncpricer_app_user
+    USING (tenant_id = security_admin.get_current_tenant_id() AND security_admin.has_current_scope('user:admin'));
+CREATE POLICY memberships_auth_lookup_owner ON public.tenant_memberships FOR SELECT TO syncpricer_schema_owner
+    USING (user_id IN (SELECT u.id FROM public.users u WHERE lower(u.email) = security_admin.get_auth_lookup_email()));
+
+CREATE TABLE public.stores (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id uuid NOT NULL REFERENCES public.tenants(id) ON DELETE CASCADE,
+    name varchar(255) NOT NULL,
+    platform varchar(50) NOT NULL,
+    url varchar(500) NOT NULL,
+    is_active boolean NOT NULL DEFAULT true,
+    created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    UNIQUE (tenant_id, id)
+);
+ALTER TABLE public.stores OWNER TO syncpricer_schema_owner;
+ALTER TABLE public.stores ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.stores FORCE ROW LEVEL SECURITY;
+REVOKE ALL ON public.stores FROM PUBLIC, syncpricer_auth_service, syncpricer_retention_worker, syncpricer_audit_reader;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.stores TO syncpricer_app_user;
+CREATE POLICY stores_select ON public.stores FOR SELECT TO syncpricer_app_user
+    USING (tenant_id = security_admin.get_current_tenant_id() AND security_admin.has_current_scope('store:read'));
+CREATE POLICY stores_insert ON public.stores FOR INSERT TO syncpricer_app_user
+    WITH CHECK (tenant_id = security_admin.get_current_tenant_id() AND security_admin.has_current_scope('store:write'));
+CREATE POLICY stores_update ON public.stores FOR UPDATE TO syncpricer_app_user
+    USING (tenant_id = security_admin.get_current_tenant_id() AND security_admin.has_current_scope('store:write'))
+    WITH CHECK (tenant_id = security_admin.get_current_tenant_id() AND security_admin.has_current_scope('store:write'));
+CREATE POLICY stores_delete ON public.stores FOR DELETE TO syncpricer_app_user
+    USING (tenant_id = security_admin.get_current_tenant_id() AND security_admin.has_current_scope('store:write'));
+
+CREATE TABLE public.products (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id uuid NOT NULL REFERENCES public.tenants(id) ON DELETE CASCADE,
+    sku varchar(100) NOT NULL,
+    name varchar(500) NOT NULL,
+    retail_price numeric(15,2) NOT NULL,
+    cost_price numeric(15,2) NOT NULL DEFAULT 0.00,
+    compare_at_price numeric(15,2),
+    currency varchar(3) NOT NULL DEFAULT 'USD',
+    stock_quantity integer NOT NULL DEFAULT 0,
+    stock_status varchar(32) NOT NULL DEFAULT 'in_stock',
+    description text,
+    is_active boolean NOT NULL DEFAULT true,
+    created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    updated_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    UNIQUE (tenant_id, sku)
+);
+ALTER TABLE public.products OWNER TO syncpricer_schema_owner;
+ALTER TABLE public.products ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.products FORCE ROW LEVEL SECURITY;
+REVOKE ALL ON public.products FROM PUBLIC, syncpricer_auth_service, syncpricer_retention_worker, syncpricer_audit_reader;
+GRANT SELECT, INSERT, DELETE ON public.products TO syncpricer_app_user;
+-- Column-level UPDATE grant excludes id, tenant_id, sku, created_at
+GRANT UPDATE (retail_price, cost_price, compare_at_price, currency, stock_quantity, stock_status, name, description, is_active, updated_at) ON public.products TO syncpricer_app_user;
+
+CREATE OR REPLACE FUNCTION security_admin.enforce_product_update_column_scopes()
+RETURNS trigger
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog, security_admin
+AS $$
+BEGIN
+    IF NEW.id IS DISTINCT FROM OLD.id OR NEW.tenant_id IS DISTINCT FROM OLD.tenant_id OR NEW.sku IS DISTINCT FROM OLD.sku THEN
+        RAISE EXCEPTION 'IMMUTABLE_COLUMN_MODIFICATION_PROHIBITED' USING ERRCODE = '42501';
+    END IF;
+    IF (NEW.retail_price IS DISTINCT FROM OLD.retail_price
+        OR NEW.cost_price IS DISTINCT FROM OLD.cost_price
+        OR NEW.compare_at_price IS DISTINCT FROM OLD.compare_at_price
+        OR NEW.currency IS DISTINCT FROM OLD.currency)
+       AND NOT security_admin.has_current_scope('price:write') THEN
+        RAISE EXCEPTION 'INSUFFICIENT_SCOPE: Price column mutation requires price:write' USING ERRCODE = '42501';
+    END IF;
+    IF (NEW.stock_quantity IS DISTINCT FROM OLD.stock_quantity
+        OR NEW.stock_status IS DISTINCT FROM OLD.stock_status)
+       AND NOT security_admin.has_current_scope('stock:write') THEN
+        RAISE EXCEPTION 'INSUFFICIENT_SCOPE: Stock column mutation requires stock:write' USING ERRCODE = '42501';
+    END IF;
+    IF (NEW.name IS DISTINCT FROM OLD.name
+        OR NEW.description IS DISTINCT FROM OLD.description
+        OR NEW.is_active IS DISTINCT FROM OLD.is_active)
+       AND NOT security_admin.has_current_scope('product:update') THEN
+        RAISE EXCEPTION 'INSUFFICIENT_SCOPE: Product metadata mutation requires product:update' USING ERRCODE = '42501';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+ALTER FUNCTION security_admin.enforce_product_update_column_scopes() OWNER TO syncpricer_schema_owner;
+CREATE TRIGGER trg_enforce_product_column_scopes BEFORE UPDATE ON public.products
+    FOR EACH ROW EXECUTE FUNCTION security_admin.enforce_product_update_column_scopes();
+
+CREATE POLICY products_select ON public.products FOR SELECT TO syncpricer_app_user
+    USING (tenant_id = security_admin.get_current_tenant_id() AND security_admin.has_current_scope('product:read'));
+CREATE POLICY products_insert ON public.products FOR INSERT TO syncpricer_app_user
+    WITH CHECK (tenant_id = security_admin.get_current_tenant_id() AND security_admin.has_current_scope('product:create'));
+CREATE POLICY products_update ON public.products FOR UPDATE TO syncpricer_app_user
+    USING (
+        tenant_id = security_admin.get_current_tenant_id()
+        AND (
+            security_admin.has_current_scope('price:write')
+            OR security_admin.has_current_scope('stock:write')
+            OR security_admin.has_current_scope('product:update')
+        )
+    )
+    WITH CHECK (tenant_id = security_admin.get_current_tenant_id());
+CREATE POLICY products_delete ON public.products FOR DELETE TO syncpricer_app_user
+    USING (tenant_id = security_admin.get_current_tenant_id() AND security_admin.has_current_scope('product:delete'));
+
+CREATE TABLE public.price_history (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id uuid NOT NULL REFERENCES public.tenants(id) ON DELETE CASCADE,
+    product_id uuid NOT NULL REFERENCES public.products(id) ON DELETE CASCADE,
+    old_price numeric(15,2) NOT NULL,
+    new_price numeric(15,2) NOT NULL,
+    is_legal_hold boolean NOT NULL DEFAULT false,
+    changed_at timestamptz NOT NULL DEFAULT clock_timestamp()
+);
+ALTER TABLE public.price_history OWNER TO syncpricer_schema_owner;
+ALTER TABLE public.price_history ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.price_history FORCE ROW LEVEL SECURITY;
+REVOKE ALL ON public.price_history FROM PUBLIC, syncpricer_auth_service, syncpricer_retention_worker, syncpricer_audit_reader;
+GRANT SELECT, INSERT ON public.price_history TO syncpricer_app_user;
+GRANT SELECT, UPDATE, DELETE ON public.price_history TO syncpricer_schema_owner;
+-- Note: syncpricer_retention_worker has ZERO direct DELETE or SELECT privileges on price_history!
+
+CREATE POLICY price_history_select_app ON public.price_history FOR SELECT TO syncpricer_app_user
+    USING (tenant_id = security_admin.get_current_tenant_id() AND security_admin.has_current_scope('product:read'));
+CREATE POLICY price_history_insert_app ON public.price_history FOR INSERT TO syncpricer_app_user
+    WITH CHECK (tenant_id = security_admin.get_current_tenant_id() AND security_admin.has_current_scope('price:write'));
+CREATE POLICY price_history_purge_select_owner ON public.price_history FOR SELECT TO syncpricer_schema_owner
+    USING (tenant_id = security_admin.get_retention_purge_tenant_id() AND is_legal_hold = false);
+CREATE POLICY price_history_purge_update_lock_owner ON public.price_history FOR UPDATE TO syncpricer_schema_owner
+    USING (tenant_id = security_admin.get_retention_purge_tenant_id() AND is_legal_hold = false)
+    WITH CHECK (false);
+CREATE POLICY price_history_purge_delete_owner ON public.price_history FOR DELETE TO syncpricer_schema_owner
+    USING (tenant_id = security_admin.get_retention_purge_tenant_id() AND is_legal_hold = false);
+
+CREATE TABLE public.competitor_urls (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id uuid NOT NULL REFERENCES public.tenants(id) ON DELETE CASCADE,
+    product_id uuid NOT NULL REFERENCES public.products(id) ON DELETE CASCADE,
+    url text NOT NULL,
+    is_active boolean NOT NULL DEFAULT true,
+    created_at timestamptz NOT NULL DEFAULT clock_timestamp()
+);
+ALTER TABLE public.competitor_urls OWNER TO syncpricer_schema_owner;
+ALTER TABLE public.competitor_urls ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.competitor_urls FORCE ROW LEVEL SECURITY;
+REVOKE ALL ON public.competitor_urls FROM PUBLIC, syncpricer_auth_service, syncpricer_retention_worker, syncpricer_audit_reader;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.competitor_urls TO syncpricer_app_user;
+CREATE POLICY competitor_select ON public.competitor_urls FOR SELECT TO syncpricer_app_user
+    USING (tenant_id = security_admin.get_current_tenant_id() AND security_admin.has_current_scope('competitor:read'));
+CREATE POLICY competitor_insert ON public.competitor_urls FOR INSERT TO syncpricer_app_user
+    WITH CHECK (tenant_id = security_admin.get_current_tenant_id() AND security_admin.has_current_scope('competitor:write'));
+CREATE POLICY competitor_update ON public.competitor_urls FOR UPDATE TO syncpricer_app_user
+    USING (tenant_id = security_admin.get_current_tenant_id() AND security_admin.has_current_scope('competitor:write'))
+    WITH CHECK (tenant_id = security_admin.get_current_tenant_id() AND security_admin.has_current_scope('competitor:write'));
+CREATE POLICY competitor_delete ON public.competitor_urls FOR DELETE TO syncpricer_app_user
+    USING (tenant_id = security_admin.get_current_tenant_id() AND security_admin.has_current_scope('competitor:write'));
+
+CREATE TABLE public.scrape_jobs (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id uuid NOT NULL REFERENCES public.tenants(id) ON DELETE CASCADE,
+    status text NOT NULL DEFAULT 'PENDING',
+    is_legal_hold boolean NOT NULL DEFAULT false,
+    completed_at timestamptz,
+    created_at timestamptz NOT NULL DEFAULT clock_timestamp()
+);
+ALTER TABLE public.scrape_jobs OWNER TO syncpricer_schema_owner;
+ALTER TABLE public.scrape_jobs ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.scrape_jobs FORCE ROW LEVEL SECURITY;
+REVOKE ALL ON public.scrape_jobs FROM PUBLIC, syncpricer_auth_service, syncpricer_retention_worker, syncpricer_audit_reader;
+GRANT SELECT, INSERT, UPDATE ON public.scrape_jobs TO syncpricer_app_user;
+GRANT SELECT, UPDATE, DELETE ON public.scrape_jobs TO syncpricer_schema_owner;
+CREATE POLICY scrape_jobs_select ON public.scrape_jobs FOR SELECT TO syncpricer_app_user
+    USING (tenant_id = security_admin.get_current_tenant_id() AND (security_admin.has_current_scope('job:read') OR security_admin.has_current_scope('job:manage')));
+CREATE POLICY scrape_jobs_insert ON public.scrape_jobs FOR INSERT TO syncpricer_app_user
+    WITH CHECK (tenant_id = security_admin.get_current_tenant_id() AND security_admin.has_current_scope('job:manage'));
+CREATE POLICY scrape_jobs_update ON public.scrape_jobs FOR UPDATE TO syncpricer_app_user
+    USING (tenant_id = security_admin.get_current_tenant_id() AND security_admin.has_current_scope('job:manage'))
+    WITH CHECK (tenant_id = security_admin.get_current_tenant_id() AND security_admin.has_current_scope('job:manage'));
+CREATE POLICY scrape_jobs_purge_select_owner ON public.scrape_jobs FOR SELECT TO syncpricer_schema_owner
+    USING (tenant_id = security_admin.get_retention_purge_tenant_id() AND is_legal_hold = false);
+CREATE POLICY scrape_jobs_purge_update_lock_owner ON public.scrape_jobs FOR UPDATE TO syncpricer_schema_owner
+    USING (tenant_id = security_admin.get_retention_purge_tenant_id() AND is_legal_hold = false)
+    WITH CHECK (false);
+CREATE POLICY scrape_jobs_purge_delete_owner ON public.scrape_jobs FOR DELETE TO syncpricer_schema_owner
+    USING (tenant_id = security_admin.get_retention_purge_tenant_id() AND is_legal_hold = false);
+
+CREATE TABLE public.sync_jobs (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id uuid NOT NULL REFERENCES public.tenants(id) ON DELETE CASCADE,
+    store_id uuid NOT NULL REFERENCES public.stores(id) ON DELETE CASCADE,
+    status text NOT NULL DEFAULT 'PENDING',
+    is_legal_hold boolean NOT NULL DEFAULT false,
+    completed_at timestamptz,
+    created_at timestamptz NOT NULL DEFAULT clock_timestamp()
+);
+ALTER TABLE public.sync_jobs OWNER TO syncpricer_schema_owner;
+ALTER TABLE public.sync_jobs ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.sync_jobs FORCE ROW LEVEL SECURITY;
+REVOKE ALL ON public.sync_jobs FROM PUBLIC, syncpricer_auth_service, syncpricer_retention_worker, syncpricer_audit_reader;
+GRANT SELECT, INSERT, UPDATE ON public.sync_jobs TO syncpricer_app_user;
+GRANT SELECT, UPDATE, DELETE ON public.sync_jobs TO syncpricer_schema_owner;
+CREATE POLICY sync_jobs_select ON public.sync_jobs FOR SELECT TO syncpricer_app_user
+    USING (tenant_id = security_admin.get_current_tenant_id() AND (security_admin.has_current_scope('job:read') OR security_admin.has_current_scope('job:manage')));
+CREATE POLICY sync_jobs_insert ON public.sync_jobs FOR INSERT TO syncpricer_app_user
+    WITH CHECK (tenant_id = security_admin.get_current_tenant_id() AND security_admin.has_current_scope('job:manage'));
+CREATE POLICY sync_jobs_update ON public.sync_jobs FOR UPDATE TO syncpricer_app_user
+    USING (tenant_id = security_admin.get_current_tenant_id() AND security_admin.has_current_scope('job:manage'))
+    WITH CHECK (tenant_id = security_admin.get_current_tenant_id() AND security_admin.has_current_scope('job:manage'));
+CREATE POLICY sync_jobs_purge_select_owner ON public.sync_jobs FOR SELECT TO syncpricer_schema_owner
+    USING (tenant_id = security_admin.get_retention_purge_tenant_id() AND is_legal_hold = false);
+CREATE POLICY sync_jobs_purge_update_lock_owner ON public.sync_jobs FOR UPDATE TO syncpricer_schema_owner
+    USING (tenant_id = security_admin.get_retention_purge_tenant_id() AND is_legal_hold = false)
+    WITH CHECK (false);
+CREATE POLICY sync_jobs_purge_delete_owner ON public.sync_jobs FOR DELETE TO syncpricer_schema_owner
+    USING (tenant_id = security_admin.get_retention_purge_tenant_id() AND is_legal_hold = false);
+
+CREATE TABLE public.store_field_mappings (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id uuid NOT NULL REFERENCES public.tenants(id) ON DELETE CASCADE,
+    store_id uuid NOT NULL,
+    mapping_type varchar(50) NOT NULL,
+    version integer NOT NULL DEFAULT 1,
+    is_active boolean NOT NULL DEFAULT true,
+    config jsonb NOT NULL DEFAULT '{}'::jsonb,
+    created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    FOREIGN KEY (tenant_id, store_id) REFERENCES public.stores(tenant_id, id) ON DELETE CASCADE
+);
+ALTER TABLE public.store_field_mappings OWNER TO syncpricer_schema_owner;
+ALTER TABLE public.store_field_mappings ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.store_field_mappings FORCE ROW LEVEL SECURITY;
+REVOKE ALL ON public.store_field_mappings FROM PUBLIC, syncpricer_auth_service, syncpricer_retention_worker, syncpricer_audit_reader;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.store_field_mappings TO syncpricer_app_user;
+CREATE POLICY mappings_select ON public.store_field_mappings FOR SELECT TO syncpricer_app_user
+    USING (tenant_id = security_admin.get_current_tenant_id() AND security_admin.has_current_scope('mapping:read'));
+CREATE POLICY mappings_insert ON public.store_field_mappings FOR INSERT TO syncpricer_app_user
+    WITH CHECK (tenant_id = security_admin.get_current_tenant_id() AND security_admin.has_current_scope('mapping:manage'));
+CREATE POLICY mappings_update ON public.store_field_mappings FOR UPDATE TO syncpricer_app_user
+    USING (tenant_id = security_admin.get_current_tenant_id() AND security_admin.has_current_scope('mapping:manage'))
+    WITH CHECK (tenant_id = security_admin.get_current_tenant_id() AND security_admin.has_current_scope('mapping:manage'));
+CREATE POLICY mappings_delete ON public.store_field_mappings FOR DELETE TO syncpricer_app_user
+    USING (tenant_id = security_admin.get_current_tenant_id() AND security_admin.has_current_scope('mapping:manage'));
+
+CREATE TABLE public.audit_logs (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id uuid NOT NULL REFERENCES public.tenants(id) ON DELETE CASCADE,
+    event_type text NOT NULL,
+    payload jsonb NOT NULL,
+    is_legal_hold boolean NOT NULL DEFAULT false,
+    created_at timestamptz NOT NULL DEFAULT clock_timestamp()
+);
+ALTER TABLE public.audit_logs OWNER TO syncpricer_schema_owner;
+ALTER TABLE public.audit_logs ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.audit_logs FORCE ROW LEVEL SECURITY;
+REVOKE ALL ON public.audit_logs FROM PUBLIC, syncpricer_auth_service, syncpricer_retention_worker, syncpricer_audit_reader;
+GRANT SELECT, INSERT ON public.audit_logs TO syncpricer_app_user;
+-- Note: syncpricer_audit_reader has ZERO grants & ZERO active policies pending Decision E!
+CREATE POLICY audit_logs_select ON public.audit_logs FOR SELECT TO syncpricer_app_user
+    USING (tenant_id = security_admin.get_current_tenant_id() AND security_admin.has_current_scope('audit:read'));
+CREATE POLICY audit_logs_insert ON public.audit_logs FOR INSERT TO syncpricer_app_user
+    WITH CHECK (tenant_id = security_admin.get_current_tenant_id() AND security_admin.has_current_scope('audit:write'));
+
+CREATE TABLE public.system_audit_logs (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id uuid,
+    event_type text NOT NULL,
+    actor_role text NOT NULL,
+    worker_subject text,
+    payload jsonb NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT clock_timestamp()
+);
+ALTER TABLE public.system_audit_logs OWNER TO syncpricer_schema_owner;
+ALTER TABLE public.system_audit_logs ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.system_audit_logs FORCE ROW LEVEL SECURITY;
+REVOKE ALL ON public.system_audit_logs FROM PUBLIC, syncpricer_auth_service, syncpricer_retention_worker, syncpricer_audit_reader;
+GRANT INSERT ON public.system_audit_logs TO syncpricer_app_user, syncpricer_schema_owner;
+-- Zero SELECT grants on system_audit_logs for runtime roles and zero USING (true) owner policies!
+-- Application role can insert system audit events scoped strictly to its verified active tenant; cannot read/update/delete.
+CREATE POLICY system_audit_insert_app ON public.system_audit_logs FOR INSERT TO syncpricer_app_user
+    WITH CHECK (tenant_id = security_admin.get_current_tenant_id() AND security_admin.has_current_scope('audit:write'));
+CREATE POLICY system_audit_insert_owner ON public.system_audit_logs FOR INSERT TO syncpricer_schema_owner
+    WITH CHECK (tenant_id = security_admin.get_retention_purge_tenant_id());
+
+CREATE TABLE public.retention_policies (
+    tenant_id uuid PRIMARY KEY REFERENCES public.tenants(id) ON DELETE CASCADE,
+    operational_retention_days integer NOT NULL DEFAULT 90 CHECK (operational_retention_days >= 14),
+    is_purge_authorized boolean NOT NULL DEFAULT false,
+    updated_at timestamptz NOT NULL DEFAULT clock_timestamp()
+);
+ALTER TABLE public.retention_policies OWNER TO syncpricer_schema_owner;
+ALTER TABLE public.retention_policies ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.retention_policies FORCE ROW LEVEL SECURITY;
+REVOKE ALL ON public.retention_policies FROM PUBLIC, syncpricer_auth_service, syncpricer_retention_worker, syncpricer_audit_reader;
+GRANT SELECT, INSERT, UPDATE ON public.retention_policies TO syncpricer_app_user;
+GRANT SELECT ON public.retention_policies TO syncpricer_schema_owner;
+CREATE POLICY retention_policies_app_select ON public.retention_policies FOR SELECT TO syncpricer_app_user
+    USING (tenant_id = security_admin.get_current_tenant_id() AND security_admin.has_current_scope('retention:read'));
+CREATE POLICY retention_policies_app_insert ON public.retention_policies FOR INSERT TO syncpricer_app_user
+    WITH CHECK (tenant_id = security_admin.get_current_tenant_id() AND security_admin.has_current_scope('retention:admin'));
+CREATE POLICY retention_policies_app_update ON public.retention_policies FOR UPDATE TO syncpricer_app_user
+    USING (tenant_id = security_admin.get_current_tenant_id() AND security_admin.has_current_scope('retention:admin'))
+    WITH CHECK (tenant_id = security_admin.get_current_tenant_id() AND security_admin.has_current_scope('retention:admin'));
+-- Owner select strictly bounded to active retention purge transaction tenant (zero USING (true))
+CREATE POLICY retention_policies_owner_select ON public.retention_policies FOR SELECT TO syncpricer_schema_owner
+    USING (tenant_id = security_admin.get_retention_purge_tenant_id());
+
+-- 7. CONTROLLED RETENTION PURGE FUNCTION (Zero Direct Delete, Zero GUC Authorization)
+CREATE OR REPLACE FUNCTION public.purge_tenant_data_atomic(
+    p_claim_id uuid,
+    p_authorization_secret bytea,
+    p_older_than timestamptz,
+    p_batch_limit integer DEFAULT 1000
+)
+RETURNS TABLE (purged_tenant_id uuid, deleted_history bigint, deleted_scrape_jobs bigint, deleted_sync_jobs bigint)
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog, security_admin, public
+AS $$
+DECLARE
+    v_rec RECORD;
+    v_current_xact xid8;
+    v_secret_digest bytea;
+    v_policy RECORD;
+    v_safe_limit integer;
+    v_hist_del bigint := 0;
+    v_scrape_del bigint := 0;
+    v_sync_del bigint := 0;
+BEGIN
+    IF SESSION_USER <> 'syncpricer_retention_worker' THEN
+        RAISE EXCEPTION 'SECURITY_VIOLATION: Role % is not authorized to execute purge', SESSION_USER
+            USING ERRCODE = '42501';
+    END IF;
+    IF p_claim_id IS NULL OR p_authorization_secret IS NULL OR p_older_than IS NULL THEN
+        RAISE EXCEPTION 'RETENTION_INVALID_PARAMS' USING ERRCODE = '22023';
+    END IF;
+    IF p_batch_limit IS NOT NULL AND (p_batch_limit < 1 OR p_batch_limit > 5000) THEN
+        RAISE EXCEPTION 'RETENTION_INVALID_BATCH_LIMIT: Batch limit % must be between 1 and 5000', p_batch_limit
+            USING ERRCODE = '22023';
+    END IF;
+    v_safe_limit := COALESCE(p_batch_limit, 1000);
+
+    v_current_xact := pg_current_xact_id();
+    IF EXISTS (SELECT 1 FROM security_admin.active_tenant_transactions WHERE xact_id = v_current_xact) THEN
+        RAISE EXCEPTION 'TENANT_SWITCHING_PROHIBITED' USING ERRCODE = '42501';
+    END IF;
+
+    -- Verify single-use cryptographic retention claim & derive authoritative tenant_id
+    SELECT * INTO v_rec
+    FROM security_admin.nonce_tombstones
+    WHERE claim_id = p_claim_id
+    FOR UPDATE;
+
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'STA_CLAIM_NOT_FOUND' USING ERRCODE = '28000';
+    END IF;
+    IF v_rec.activated_xact_id IS NOT NULL THEN
+        RAISE EXCEPTION 'STA_CLAIM_ALREADY_ACTIVATED' USING ERRCODE = '28000';
+    END IF;
+    IF v_rec.operation_class <> 'retention_purge' OR NOT ('retention:purge' = ANY(v_rec.granted_scopes)) THEN
+        RAISE EXCEPTION 'STA_ROLE_OPERATION_MISMATCH' USING ERRCODE = '42501';
+    END IF;
+
+    v_secret_digest := digest(p_authorization_secret, 'sha256');
+    IF NOT security_admin.constant_time_bytea_equals(v_secret_digest, v_rec.secret_hash) THEN
+        RAISE EXCEPTION 'STA_PROOF_FAILED' USING ERRCODE = '28000';
+    END IF;
+    IF clock_timestamp() > v_rec.expires_at THEN
+        RAISE EXCEPTION 'STA_CLAIM_EXPIRED' USING ERRCODE = '28000';
+    END IF;
+
+    -- Burn claim & bind retention transaction identity BEFORE reading retention_policies (enables RLS without USING (true)!)
+    UPDATE security_admin.nonce_tombstones
+    SET activated_xact_id = v_current_xact,
+        activated_at = clock_timestamp()
+    WHERE claim_id = p_claim_id;
+
+    INSERT INTO security_admin.active_tenant_transactions (
+        xact_id, claim_id, backend_pid, tenant_id, worker_subject, operation_class, granted_scopes, expires_at
+    ) VALUES (
+        v_current_xact, v_rec.claim_id, pg_backend_pid(), v_rec.tenant_id, v_rec.worker_subject,
+        v_rec.operation_class, v_rec.granted_scopes, v_rec.expires_at
+    );
+
+    -- Independent tenant policy & horizon validation under RLS (tenant_id = get_retention_purge_tenant_id())
+    SELECT * INTO v_policy
+    FROM public.retention_policies
+    WHERE tenant_id = v_rec.tenant_id;
+
+    IF NOT FOUND OR NOT v_policy.is_purge_authorized THEN
+        RAISE EXCEPTION 'RETENTION_UNAUTHORIZED: Tenant % lacks approved purge authorization', v_rec.tenant_id
+            USING ERRCODE = '42501';
+    END IF;
+    IF p_older_than > (clock_timestamp() - (v_policy.operational_retention_days || ' days')::interval) THEN
+        RAISE EXCEPTION 'RETENTION_POLICY_VIOLATION: Cutoff violates minimum % day horizon', v_policy.operational_retention_days
+            USING ERRCODE = '22023';
+    END IF;
+
+    WITH to_del AS (
+        SELECT id FROM public.price_history
+        WHERE tenant_id = v_rec.tenant_id AND is_legal_hold = false AND changed_at < p_older_than
+        ORDER BY changed_at ASC
+        LIMIT v_safe_limit
+        FOR UPDATE SKIP LOCKED
+    ),
+    deleted AS (
+        DELETE FROM public.price_history ph
+        USING to_del d
+        WHERE ph.id = d.id
+        RETURNING 1
+    )
+    SELECT count(*) INTO v_hist_del FROM deleted;
+
+    WITH to_del AS (
+        SELECT id FROM public.scrape_jobs
+        WHERE tenant_id = v_rec.tenant_id AND is_legal_hold = false AND created_at < p_older_than
+        ORDER BY created_at ASC
+        LIMIT v_safe_limit
+        FOR UPDATE SKIP LOCKED
+    ),
+    deleted AS (
+        DELETE FROM public.scrape_jobs sj
+        USING to_del d
+        WHERE sj.id = d.id
+        RETURNING 1
+    )
+    SELECT count(*) INTO v_scrape_del FROM deleted;
+
+    WITH to_del AS (
+        SELECT id FROM public.sync_jobs
+        WHERE tenant_id = v_rec.tenant_id AND is_legal_hold = false AND created_at < p_older_than
+        ORDER BY created_at ASC
+        LIMIT v_safe_limit
+        FOR UPDATE SKIP LOCKED
+    ),
+    deleted AS (
+        DELETE FROM public.sync_jobs sy
+        USING to_del d
+        WHERE sy.id = d.id
+        RETURNING 1
+    )
+    SELECT count(*) INTO v_sync_del FROM deleted;
+
+    INSERT INTO public.system_audit_logs (tenant_id, event_type, actor_role, worker_subject, payload)
+    VALUES (
+        v_rec.tenant_id,
+        'RETENTION_PURGE',
+        SESSION_USER,
+        v_rec.worker_subject,
+        jsonb_build_object(
+            'claim_id', p_claim_id,
+            'deleted_price_history', v_hist_del,
+            'deleted_scrape_jobs', v_scrape_del,
+            'deleted_sync_jobs', v_sync_del,
+            'older_than', p_older_than
+        )
+    );
+
+    RETURN QUERY SELECT v_rec.tenant_id, v_hist_del, v_scrape_del, v_sync_del;
+END;
+$$;
+ALTER FUNCTION public.purge_tenant_data_atomic(uuid, bytea, timestamptz, integer) OWNER TO syncpricer_schema_owner;
+REVOKE ALL ON FUNCTION public.purge_tenant_data_atomic(uuid, bytea, timestamptz, integer) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.purge_tenant_data_atomic(uuid, bytea, timestamptz, integer) TO syncpricer_retention_worker;
+```
+
+### 3.1 Segregated Optional Proposal for Decision E (`syncpricer_audit_reader` — Disabled by Default)
+```sql
+/* ============================================================================
+ * OPTIONAL PROPOSAL ONLY — DO NOT EXECUTE WITHOUT EXPLICIT OWNER APPROVAL (DECISION E)
+ * Default Revision 6.27 DDL keeps syncpricer_audit_reader strictly NOLOGIN with
+ * ZERO schema USAGE, ZERO table SELECT grants, and ZERO active RLS policies.
+ * Enabling global/cross-tenant audit reads requires:
+ *   1. Explicit Project Owner sign-off on Decision E (and audit reader scope).
+ *   2. Dedicated compliance authentication & MFA/mTLS onboarding design.
+ *   3. Explicit activation migration reviewed by security engineering.
+ *
+ * -- ALTER ROLE syncpricer_audit_reader WITH LOGIN CONNECTION LIMIT 2;
+ * -- GRANT USAGE ON SCHEMA public TO syncpricer_audit_reader;
+ * -- GRANT SELECT ON public.audit_logs, public.system_audit_logs TO syncpricer_audit_reader;
+ * -- CREATE POLICY audit_logs_compliance_select ON public.audit_logs
+ * --     FOR SELECT TO syncpricer_audit_reader USING (tenant_id = security_admin.get_approved_audit_scope_tenant());
+ * ============================================================================ */
+```
+
+---
+
+## 4. Isolated PostgreSQL 18.6 (`PGlite 0.5.16`) Execution Evidence & Limitations
+
+### 4.1 What Was Executed and Observed
+Because native `psql` / `docker` binaries are absent from the Windows host PATH, the complete SQL DDL, role model, negative abuse tests, retention purge tests, column-level trigger tests, STA v2 vector verification, key rotation tests, and pruning tests were executed in an isolated, disposable in-memory **PostgreSQL 18.6 WASM (`PGlite 0.5.16`)** instance loaded with `pgcrypto` (`scratch/verify_rev6_27_sql.mjs`, zero changes to `NEW-SAAS`):
+
+1. **DDL Compilation & Zero `USING (true)` Check:** Entire schema, 5 roles, 4 `security_admin` tables, 13 `public` tables, 9 functions/triggers, and all explicit RLS policies compiled and executed cleanly. `Select-String` confirmed zero `USING (true)` or `WITH CHECK (true)` policies across the DDL.
+2. **Real PostgreSQL Kernel Bugs Caught & Fixed During Execution:**
+   - *Bug 1 Caught:* `tombstones_owner_update` originally had `USING (activated_xact_id IS NULL)`, causing `SELECT ... FOR UPDATE` on an already-activated claim to fail with `STA_CLAIM_NOT_FOUND` instead of `STA_CLAIM_ALREADY_ACTIVATED`. Fixed by keeping `USING (SESSION_USER IN (...))` while the `BEFORE UPDATE` trigger rejects re-activation.
+   - *Bug 2 Caught:* Under `FORCE ROW LEVEL SECURITY`, PostgreSQL requires **both** `FOR SELECT` **and** `FOR UPDATE` RLS policies (plus `UPDATE` privilege) for `SELECT ... FOR UPDATE SKIP LOCKED` in `purge_tenant_data_atomic()` and `prune_abandoned_tenant_contexts()`; without `FOR UPDATE`, `FOR UPDATE SKIP LOCKED` silently returned 0 rows! Fixed by adding narrow `FOR UPDATE` policies with `WITH CHECK (false)` on `price_history`, `scrape_jobs`, `sync_jobs`, and `active_tenant_transactions`.
+3. **Positive & Adversarial SQL Checks Verified Passing (`scratch/verify_rev6_27_sql.mjs`):**
+   - Direct `INSERT` by `syncpricer_app_user` into `active_tenant_transactions` and `nonce_tombstones` -> `permission denied` (`42501`).
+   - Direct `consume_sta_token()` by `syncpricer_app_user` -> `permission denied`; direct `INSERT` into `nonce_tombstones` by `syncpricer_auth_service` -> `permission denied`.
+   - STA v2 adversarial checks: short (<13) & extra (14) fields -> `STA_MALFORMED_ENVELOPE`; `STA|v1` -> `STA_UNSUPPORTED_VERSION`; trailing whitespace -> `STA_MALFORMED_ENVELOPE`; `'admin'` scope -> `STA_PROHIBITED_SCOPE`; unsorted/duplicate scopes -> `STA_NON_CANONICAL_SCOPE`; op-class mismatch -> `STA_SCOPE_CLASS_MISMATCH`; unknown `key_id` -> `UNKNOWN_OR_INACTIVE_AUTH_KEY`; bad HMAC signature -> `INVALID_STA_SIGNATURE`; wrong cluster/db -> `TARGET_CLUSTER_MISMATCH` / `TARGET_DATABASE_MISMATCH`; `TTL > 300s` -> `STA_INVALID_TTL_BOUNDS`; future `issued_at` -> `STA_CLOCK_SKEW_FUTURE`; >305s age -> `STA_MAX_AGE_EXCEEDED`; expired token -> `STA_TOKEN_EXPIRED`; nonce replay -> `STA_NONCE_ALREADY_CONSUMED`; duplicate `request_id` -> `STA_REQUEST_ID_ALREADY_USED`.
+   - `activate_tenant_context` checks: wrong secret -> `STA_PROOF_FAILED`; missing `p_required_scope` -> `STA_MISSING_REQUIRED_SCOPE`; expired claim -> `STA_CLAIM_EXPIRED`; `retention_purge` claim -> `STA_ROLE_OPERATION_MISMATCH`; duplicate activation or Tenant B claim switch in same tx -> `TENANT_SWITCHING_PROHIBITED`; post-commit replay -> `STA_CLAIM_ALREADY_ACTIVATED`; Phase-2 rollback leaves Phase-1 STA token burned (`STA_NONCE_ALREADY_CONSUMED`).
+   - Granular `public.products` column/trigger enforcement: `price:write` succeeded on `retail_price = 123.45` while `INSERT` (RLS), `DELETE` (0 rows), `stock_quantity`/`stock_status` (`INSUFFICIENT_SCOPE`), `name`/`description`/`is_active` (`INSUFFICIENT_SCOPE`), and `tenant_id`/`sku` (`permission denied`) failed; separately, `stock:write` succeeded on `stock_quantity = 55, stock_status = 'low_stock'` while `retail_price`/`cost_price`/`currency` failed with `INSUFFICIENT_SCOPE`.
+   - Cross-tenant `SELECT` on `products` -> 0 rows; `SELECT password_hash FROM public.users` -> `permission denied`.
+   - `syncpricer_retention_worker`: direct `SELECT` on `retention_policies`, `price_history`, `scrape_jobs`, `sync_jobs`, `active_tenant_transactions` -> `permission denied`; direct `DELETE` -> `permission denied`; GUC tampering ignored; out-of-range `p_batch_limit` (`0`, `-1`, `5001`) -> `RETENTION_INVALID_BATCH_LIMIT`; `app_transaction` claim -> `STA_ROLE_OPERATION_MISMATCH`; wrong secret -> `STA_PROOF_FAILED`; expired claim -> `STA_CLAIM_EXPIRED`; Tenant B (`is_purge_authorized = false`) -> `RETENTION_UNAUTHORIZED`; 10d horizon -> `RETENTION_POLICY_VIOLATION`; valid Tenant A purge -> `deleted_history: 1`, `deleted_scrape_jobs: 1`, `deleted_sync_jobs: 1`, inserted 1 `RETENTION_PURGE` row into `system_audit_logs`, and preserved **3 surviving rows** per table (Tenant A legal-hold 120d + Tenant A recent 10d + Tenant B 120d) across all 3 operational tables.
+   - Zero `USING (true)` proof: `SET ROLE syncpricer_schema_owner` outside active purge/auth tx returned `0` rows across `price_history`, `retention_policies`, `users`, `tenant_memberships`.
+   - `public.users` shared user (`carol@shared.io` in Tenants A & B): `authenticate_user_lookup` succeeded ONLY for `syncpricer_auth_service` returning `password_hash` + 2 memberships; `syncpricer_app_user` in Tenant A saw `alice@alpha.io` & `carol@shared.io` + Tenant A memberships only.
+   - Signing key rotation: `retiring` within `retire_after` succeeded; expired `retiring` past `retire_after` & `retired` rejected with `UNKNOWN_OR_INACTIVE_AUTH_KEY`.
+   - Tombstone immutability trigger: even superuser `DELETE` / `TRUNCATE` on `nonce_tombstones` -> `TOMBSTONE_DELETION_PROHIBITED`.
+   - `syncpricer_audit_reader`: `SELECT * FROM public.audit_logs` -> `permission denied`.
+   - `end_tenant_transaction()`, `prune_abandoned_tenant_contexts()` (pruned **4** committed rows), and `max_prepared_transactions = 0` verified.
+4. **Live Read-Only Baseline `NEW-SAAS` Test Execution:** Executed `npm test` (`node --test --experimental-test-coverage tests/**/*.test.js tests/**/*.test.ts`) read-only in `NEW-SAAS` -> exit code `0`, **`tests 333`, `suites 19`, `pass 333`, `fail 0`, `cancelled 0`, `skipped 0`, `todo 0`, `duration_ms 19123.57`** (coverage: `83.62%` lines, `75.38%` branches, `91.04%` functions; exact match with the 28-file baseline inventory: 315 leaf + 18 parent `test()` wrappers = 333 runner units).
+
+### 4.2 Honest Verification Scope & Unverified Multi-Process Cluster Behaviors
+- **What WAS verified:** Complete SQL syntax/semantics, role grants, `FORCE RLS` policy composition, triggers, column privileges, STA v2 HMAC matching between Node `crypto` and PG `pgcrypto`, single-process transaction behavior inside in-memory **PostgreSQL 18.6 WASM (`PGlite 0.5.16`)**, and the read-only 28-file `NEW-SAAS` baseline test suite (`333/333` passing).
+- **What REMAINS unverified in this isolated harness (requires native PG 14+ cluster + PgBouncer during authorized staging setup):**
+  1. True concurrent multi-PID connection contention on `FOR UPDATE SKIP LOCKED` across separate OS backend PIDs;
+  2. Live PgBouncer `pool_mode = transaction` connection multiplexing across independent client sockets;
+  3. Crash recovery / `pg_xact_status` behavior across actual OS `SIGKILL` and WAL restart boundaries;
+  4. Native TypeScript unit/integration suite execution for the **11 planned Phase 3.3 files** (`0` created, `0` run; Phase 3.3 implementation remains NOT AUTHORIZED).
+
+---
+
+## 5. Offline Verified Cryptographic Vectors
+
+### 5.1 STA v2 Pipe-Delimited Test Vectors (Computed in Node `crypto` & Cross-Verified Live in PGlite `pgcrypto`)
+- Key `k2026_01`: `0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef`
+
+| Vector ID | Length / Op Class | Full Verified Token String |
+| :---: | :--- | :--- |
+| **VEC-01** | `app_transaction` | `STA|v2|k2026_01|a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11|svc_worker|sp-db-cluster-primary|postgres|app_transaction|price:write,product:read|1795600000|1795600120|00000000-0000-4000-8000-000000000001|ce0954da44be460dcad06f22fcfdcd750f8baf54988bc75cfecb29e3386de372` |
+| **VEC-02** | `retention_purge` | `STA|v2|k2026_01|b1ffcd00-0d1c-5fa9-cc7e-7cc0ce491b22|svc_worker|sp-db-cluster-primary|postgres|retention_purge|retention:purge|1795600000|1795600300|00000000-0000-4000-8000-000000000002|a30eb65c238922a3c7ddce40ef33d366f2c220d2139c0e45d49259566308291b` |
+| **VEC-03** | `background_job` | `STA|v2|k2026_01|a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11|svc_worker|sp-db-cluster-primary|postgres|background_job|job:manage,price:write,product:read|1795600000|1795600180|00000000-0000-4000-8000-000000000003|762f6f01dc71145b08609ae79c0f6aa48726327536db0710e54346cd395f8ea0` |
+
+### 5.2 Secret Vault `AADv1` Test Vectors
+| Vector | Bytes | Canonical String | SHA-256 Digest |
+| :---: | :---: | :--- | :--- |
+| **AAD-1** | 104 | `AADv1:2:v1:1:1:36:a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11:36:b1ffcd00-0d1c-5fa9-cc7e-7cc0ce491b22:7:api_key` | `94a718a79ed3b88ac47db8f734237e2f1229d03a0f1cb40db9d170081e03ea60` |
+| **AAD-2** | 110 | `AADv1:2:v1:1:2:36:e4eaaaf2-d142-11e1-b3e4-080027620cdd:36:f81d4fae-7dec-11d0-a765-00a0c91e6bf6:12:bearer_token` | `3d834b6b2b86aaaeb298834a7d25bdae2b4af41fb79f86f5237cefa59356d066` |
+| **AAD-3** | 75 | `AADv1:2:v1:1:1:36:a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11:-1:14:webhook_secret` | `3928d9b979446a152d9e4972a1f1a148221dab2b1f5e3eaec162f6eb9979aecd` |
+| **AAD-4** | 117 | `AADv1:2:v1:1:3:36:a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11:36:b1ffcd00-0d1c-5fa9-cc7e-7cc0ce491b22:19:clé_d’accès_€` | `2b8ce5f621ed143b61f9f26fe691f07c1f37b10d77c3e30cc53f2672ac0be137` |
+
+---
+
+## 6. Reconciled HTTP Redirect Matrix, TLS & Payload Memory Bounds
+- **HTTP Redirects:** Architecture §3.3, Source §3.2, Implementation §3 (`HTTP-10..11`), and Testing §3.7 (`HTTP-08-REDIR-01..30`) are now 100% aligned with `packages/connectors/src/security/secure-transport.ts` L318–337 and RFC 9110. Same-origin `301/302/303` for `POST/PUT/PATCH/DELETE` rewrites to `GET`, drops body, strips content headers; `HEAD` always stays `HEAD`; **all** cross-origin state-changing or body redirects fail closed before rewrite; `307/308` replays buffered body same-origin only.
+- **Payloads & Memory:** All 7 counters preserved cleanly (64 KB single / 4 MB batch outbound, 10 MB inbound compressed/decompressed + 100:1 bomb defense after >= 64 KB, 10 MB stream cap), plus explicit worker payload memory assumptions (**14 MB** sequential Decision D.1; **70 MB** at 5 concurrent Decision D.3).
+
+---
+
+## 7. Complete Baseline vs Planned Test Suite Inventory
+
+The actual baseline repository test suite at `NEW-SAAS/tests/` was inspected directly on disk and reconciled across **five exact metric dimensions** (eliminating earlier fabricated 10-file placeholder tables):
+
+| # | Real Test File Path (`NEW-SAAS/tests/...`) | Origin Stage | `describe` Suites | Parent `test()` Wrappers | Executable Leaf Tests (`it` / `t.test`) | Runner Units (`node --test`) | Focus Area |
+| :---: | :--- | :---: | :---: | :---: | :---: | :---: | :--- |
+| **1** | `tests/integration/api-routes.test.ts` | Stage 1–3.1 | 0 | 1 | 10 | 11 | API route CRUD & auth |
+| **2** | `tests/integration/applicator-and-rollback.test.ts` | Stage 1–3.1 | 0 | 1 | 6 | 7 | Price applicator & rollback |
+| **3** | `tests/integration/postgres-rls.test.ts` | Stage 1–3.1 | 1 | 0 | 8 | 8 | Baseline PostgreSQL RLS isolation |
+| **4** | `tests/integration/tenant-isolation.test.ts` | Stage 1–3.1 | 0 | 1 | 5 | 6 | Multi-tenant repository isolation |
+| **5** | `tests/integration/webhooks.test.ts` | Stage 1–3.1 | 0 | 1 | 4 | 5 | Webhook delivery & HMAC signing |
+| **6** | `tests/integration/workers-and-idempotency.test.ts` | Stage 1–3.1 | 0 | 1 | 6 | 7 | Background workers & idempotency |
+| **7** | `tests/unit/api-keys.test.ts` | Stage 1–3.1 | 0 | 1 | 6 | 7 | API key generation & scopes |
+| **8** | `tests/unit/connector-factory.test.ts` | Stage 1–3.1 | 0 | 1 | 4 | 5 | Connector factory routing |
+| **9** | `tests/unit/connectors-crypto.test.ts` | Stage 1–3.1 | 0 | 1 | 7 | 8 | Connector secret encryption |
+| **10** | `tests/unit/custom-connector.test.ts` | Stage 1–3.1 | 0 | 1 | 14 | 15 | Baseline custom REST connector |
+| **11** | `tests/unit/importer.test.ts` | Stage 1–3.1 | 0 | 1 | 14 | 15 | Catalog feed importer |
+| **12** | `tests/unit/phase-3-1-audit.test.ts` | Stage 1–3.1 | 0 | 1 | 26 | 27 | Phase 3.1 security audit checks |
+| **13** | `tests/unit/repository.test.ts` | Stage 1–3.1 | 0 | 1 | 2 | 3 | Repository CRUD basics |
+| **14** | `tests/unit/sanitizer.test.ts` | Stage 1–3.1 | 0 | 1 | 7 | 8 | Input/log sanitization |
+| **15** | `tests/unit/security-ssrf.test.ts` | Stage 1–3.1 | 0 | 1 | 8 | 9 | SSRF & DNS baseline checks |
+| **16** | `tests/unit/shopify-connector.test.ts` | Stage 1–3.1 | 0 | 1 | 16 | 17 | Shopify adapter |
+| **17** | `tests/unit/validators.test.ts` | Stage 1–3.1 | 0 | 1 | 8 | 9 | Shared validators |
+| **18** | `tests/unit/woocommerce-connector.test.ts` | Stage 1–3.1 | 0 | 1 | 14 | 15 | WooCommerce adapter |
+| **—** | **Stage 1–3.1 Baseline Subtotal (18 Files)** | **Baseline** | **1** | **17** | **165** | **182** | **Verified Baseline Suite** |
+| **19** | `tests/integration/mapping-api-routes.test.ts` | Phase 3.2 | 0 | 1 | 7 | 8 | Mapping API REST endpoints |
+| **20** | `tests/integration/store-field-mapping-repo.test.ts` | Phase 3.2 | 1 | 0 | 7 | 7 | Store field mapping PG repo |
+| **21** | `tests/unit/mapping/custom-fixtures.test.ts` | Phase 3.2 | 1 | 0 | 4 | 4 | Custom fixture mapping |
+| **22** | `tests/unit/mapping/financial-key-matcher.test.ts` | Phase 3.2 | 1 | 0 | 12 | 12 | Financial confidentiality matcher |
+| **23** | `tests/unit/mapping/nested-sanitizer.test.ts` | Phase 3.2 | 1 | 0 | 20 | 20 | Nested payload sanitizer |
+| **24** | `tests/unit/mapping/path-extractor.test.ts` | Phase 3.2 | 1 | 0 | 8 | 8 | Safe dot/bracket path extractor |
+| **25** | `tests/unit/mapping/redos-guard.test.ts` | Phase 3.2 | 1 | 0 | 9 | 9 | ReDoS regex guard |
+| **26** | `tests/unit/mapping/schema-discovery-and-preview.test.ts` | Phase 3.2 | 1 | 0 | 3 | 3 | Schema discovery & preview |
+| **27** | `tests/unit/mapping/storefront-dto.test.ts` | Phase 3.2 | 6 | 0 | 43 | 43 | Storefront 15-field DTO |
+| **28** | `tests/unit/mapping/transformer-operators.test.ts` | Phase 3.2 | 5 | 0 | 37 | 37 | Mapping transform operators |
+| **—** | **Phase 3.2 Subtotal (10 Files)** | **Phase 3.2** | **18** | **1** | **150** | **151** | **Verified Phase 3.2 Suite** |
+| **TOTAL** | **28 Existing Baseline Test Files** | **Accepted** | **19** | **18** | **315** | **333** | **$315 + 18 = 333$ Runner Units** |
+
+### Projected Phase 3.3 Suite Arithmetic (Prospective Only — 0 Implemented)
+
+| Metric Dimension | Existing Verified Baseline | Prospective Phase 3.3 Planned | Projected Future Total | Current Execution Status |
+| :--- | :---: | :---: | :---: | :--- |
+| **Test Files on Disk** | **28** | **11** | **39** | 28 exist; **0** Phase 3.3 files created |
+| **Executable Leaf Tests (`it` / `t.test`)** | **315** | **159** | **474** | 315 leaf tests verified live; **0** Phase 3.3 run |
+| **Parent `test()` Wrappers** | **18** | **0** (all new suites use `describe/it`) | **18** | Counted as runner units by `node --test` |
+| **`describe()` Suite Containers** | **19** | **11** (1+ per planned file) | **30** | Observed live: 19 suites in `npm test` |
+| **Runner-Reported `tests` (`node --test`)** | **333** | **159** | **492** | **Live read-only `npm test`: tests 333, suites 19, pass 333, fail 0 (`19,123.57 ms`); projected 492 (0 Phase 3.3 run)** |
+
+> [!NOTE]
+> Inside the 159 planned Phase 3.3 leaf tests across 11 files: `HTTP-08` (`http-transport.test.ts`) executes **30 parameterized subtests** (`HTTP-08-REDIR-01..30`), and `DB-CONC-12..18` (`database-concurrency.test.ts`) parameterize **24 security assertions** (`SEC-TOMB-01..12`, `SEC-SCOPE-01..06`, `SEC-RET-01..06`) plus key-rotation and `public.users` column-privilege checks without inflating the 159 top-level leaf test count.
+
+---
+
+## 8. Canonical Owner Decision & Proposal Register (All Pending)
+
+All five core architectural decisions (**Decisions A–E**) and six forward-looking proposals (**Proposals F–K**) remain strictly **PENDING OWNER APPROVAL**. Neither specification authoring nor technical review grants authority to approve or unilaterally adopt any option.
+
+| ID | Category | Title / Scope | Defined Alternatives | Default / Proposed Option | Scope Boundary & Notes | Status |
+| :---: | :---: | :--- | :--- | :--- | :--- | :---: |
+| **A** | Core Decision | Persistence Model | **(A.1)** Dedicated relational `store_endpoint_configurations` table with RLS<br>**(A.2)** Versioned JSONB column `stores.endpoint_config` with optimistic locking | **A.1** (Dedicated table) | Both enforce identical tenant RLS, AADv1 encryption, and audit logging | **PENDING OWNER APPROVAL** |
+| **B** | Core Decision | Outbound Push Batch Size | **(B.1)** 50 items/batch<br>**(B.2)** 100 items/batch<br>**(B.3)** 250 items/batch | **B.2** (100 items/batch) | Integration push batching; strictly separate from 1,000-row DB retention purge limit and Proposal K | **PENDING OWNER APPROVAL** |
+| **C** | Core Decision | Pagination Contract | **(C.1)** Explicit configurable enum (`CURSOR`, `OFFSET_LIMIT`, `PAGE_NUMBER`, `LINK_HEADER`)<br>**(C.2)** Cursor-first hybrid<br>**(C.3)** Cursor-only strict contract | **C.1** (Explicit enum) | Custom REST pagination extraction; bounded at 10,000 pages max with cycle detection | **PENDING OWNER APPROVAL** |
+| **D** | Core Decision | Request Pacing & Concurrency | **(D.1)** Sequential paced requests<br>**(D.2)** Unpaced sequential requests<br>**(D.3)** Bounded parallel pool (e.g., max 5 concurrent requests) | **D.1** (Sequential paced) | Governs worst-case worker HTTP payload buffer footprint (14 MB under D.1 vs 70 MB under D.3) | **PENDING OWNER APPROVAL** |
+| **E** | Core Decision | Store Deletion, Audit Retention & Global Audit Reader | **(E.1)** Cascade delete with nullable audit FK<br>**(E.2)** Soft delete (`deleted_at`)<br>**(E.3)** Restricted delete while active config exists<br>Plus audit retention baseline & `syncpricer_audit_reader` activation | **E.1 / E.2** & default disabled reader | `syncpricer_audit_reader` remains `NOLOGIN` with ZERO grants/policies until approved | **PENDING OWNER APPROVAL** |
+| **F** | Proposal | Async Webhook Outbox Delivery | **(F.1)** In-process HTTP dispatch<br>**(F.2)** Transactional outbox table + worker<br>**(F.3)** Managed external broker | **F.2** (Transactional outbox) | Post-Phase 3.3 webhook reliability enhancement | **PENDING OWNER APPROVAL** |
+| **G** | Proposal | Multi-Instance Rate Limiting & Rollback Policy | **(G.1)** Per-instance token bucket<br>**(G.2)** Redis distributed bucket<br>**(G.3)** PG advisory lock limiter | **G.2** (Redis distributed) | Phase 3.3 uses per-worker pacing/limits only | **PENDING OWNER APPROVAL** |
+| **H** | Proposal | Upstream Circuit Breaker Policy | **(H.1)** 5 failures/30s -> 60s open<br>**(H.2)** 10 failures/60s -> 120s open<br>**(H.3)** Adaptive error-rate breaker | **H.1** (5 failures / 30s / 60s) | Deferred upstream isolation; Phase 3.3 uses timeouts + bounded retries | **PENDING OWNER APPROVAL** |
+| **I** | Proposal | Retention Governance & Dynamic Mapping Rules | Retention floor baseline (provisional 90d default / >=14d floor / 14d reduction notice) & AST vs JSONPath mapping extensions | 90d default / 14d floor; Pure AST | No unsupported statutory claims; retention purge workers remain disabled until approved | **PENDING OWNER APPROVAL** |
+| **J** | Proposal | Automated KMS/mTLS Key Rotation & Break-Glass | **(J.1)** Manual rotation via API<br>**(J.2)** ACME renewal<br>**(J.3)** Vault dynamic leasing & emergency break-glass | **J.3** (Vault dynamic leasing) | Phase 3.3 specifies static/rotated key table (`sta_signing_keys`) lookup only | **PENDING OWNER APPROVAL** |
+| **K** | Proposal | Large Payload Chunking Ceilings | **(K.1)** 1,000 items (16 MB buffer)<br>**(K.2)** 5,000 items (64 MB buffer)<br>**(K.3)** 500 items (8 MB buffer) | **K.1** (1,000 items / 16 MB) | Bulk import chunking; strictly distinct from Decision B (50/100/250) and DB purge (1,000/5,000) | **PENDING OWNER APPROVAL** |
+
+---
+
+## 9. Synchronized File Inventory & Exact SHA-256 Hashes Across All 3 Mirrors
+
+Mirrors synchronized (**8 documents x 3 active mirrors = 24 synchronized file instances**; `Downloads` excluded per owner instruction; superseded draft artifacts absent from mirror manifest):
+1. `C:\Users\BigSam\Documents\PROJECT 001\NEW-SAAS\docs\`
+2. `C:\Users\BigSam\Documents\PROJECT 001\reports\`
+3. `C:\Users\BigSam\.gemini\antigravity\brain\9c380e7c-367f-403c-bfb0-fa7cc72d2942\`
+
+| File Name | Size (Bytes) | SHA-256 Digest | Mirror Parity |
+| :--- | :---: | :--- | :---: |
+| `PHASE_3_3_SOURCE_INSPECTION_REPORT.md` | 102132 | `ddc81ac47b98e7be45445328f2c5a148e0f733e299adef429a3735f551d22a78` | 3 / 3 Identical |
+| `PHASE_3_3_ARCHITECTURE_DESIGN.md` | 106759 | `de45e87ee91978acb652b5866aa55b60b17c62f109047f9b56c7284bba0bfcbc` | 3 / 3 Identical |
+| `PHASE_3_3_IMPLEMENTATION_PLAN.md` | 21166 | `48d75540cd17c2c4995f4202405771941b4eb05ab4734de169a4304a8b33651e` | 3 / 3 Identical |
+| `PHASE_3_3_TESTING_AND_ACCEPTANCE_CRITERIA.md` | 29542 | `b28cc819a0f6b2e7b9a48e39dd2355cdd796ffa9a86e35fa96513f1db7ae28f3` | 3 / 3 Identical |
+| `PHASE_3_3_ARCHITECTURE_REVISION_CHANGELOG.md` | 16590 | `ad4b0abf7b58ea983eee7643b2034437bfd0cdce8412fb700b612be6089ce108` | 3 / 3 Identical |
+| `SYNCPRICER_PHASE_3_3_COMPLETE_PLANNING_PACKAGE.md` | 277590 | `588ca7c5cabff11f0498ab02a74810a2d07db45c89a0bcdda56aca8803d6b817` | 3 / 3 Identical |
+| `SYNCPRICER_PHASE_3_3_COMPLETE_PLANNING_PACKAGE_REV6_27.md` | 277590 | `588ca7c5cabff11f0498ab02a74810a2d07db45c89a0bcdda56aca8803d6b817` | 3 / 3 Identical |
+| `SP-REPORT-PHASE-3-3-REV6.27.md` | *(computed post-write; recorded in `final_verification_rev6_27.json`)* | *(verified post-write)* | 3 / 3 Synced |
+
+---
+
+## 10. Cleanliness & Non-Implementation Attestation
+- **`NEW-SAAS` Source / Tests / Migrations / DBs:** Zero source files, zero test files, zero migrations, zero dependencies, and zero live project databases were modified. Only planning markdown files in `NEW-SAAS/docs/` were updated.
+- **`DEVICE-PRO`:** Completely untouched (`git status` clean).
+- **Phase 3.3 Implementation Authorization:** Strictly **NOT AUTHORIZED**.
