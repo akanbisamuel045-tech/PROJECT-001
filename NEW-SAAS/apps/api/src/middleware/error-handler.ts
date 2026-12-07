@@ -1,11 +1,12 @@
 import type { ApiResponse, ProblemDetails } from '../types.ts';
+import { redactSensitiveText, StaSecurityError } from '../../../../packages/database/src/index.ts';
 
 export function sendProblemResponse(res: ApiResponse, status: number, problem: ProblemDetails): void {
   const payload = {
     type: problem.type || `https://api.syncpricer.io/errors/http-${status}`,
     title: problem.title,
     status,
-    detail: problem.detail,
+    detail: redactSensitiveText(problem.detail),
     instance: problem.instance,
     code: problem.code,
     ...(problem.invalid_params ? { invalid_params: problem.invalid_params } : {})
@@ -19,6 +20,18 @@ export function sendProblemResponse(res: ApiResponse, status: number, problem: P
 }
 
 export function handleRouteError(err: any, res: ApiResponse, instancePath: string): void {
+  if (err instanceof StaSecurityError || err?.name === 'StaSecurityError') {
+    sendProblemResponse(res, err.status || 403, {
+      type: `https://api.syncpricer.io/errors/${String(err.code || 'security-error').toLowerCase()}`,
+      title: err.status === 401 ? 'Security Authentication Failed' : err.status === 400 ? 'Invalid Security Request' : 'Security Authorization Denied',
+      status: err.status || 403,
+      detail: redactSensitiveText(err.message || 'Security check failed.'),
+      instance: instancePath,
+      code: err.code || 'STA_SECURITY_ERROR'
+    });
+    return;
+  }
+
   if (err.name === 'TenantAccessViolationError' || err.message?.includes('Security violation')) {
     sendProblemResponse(res, 403, {
       type: 'https://api.syncpricer.io/errors/forbidden',

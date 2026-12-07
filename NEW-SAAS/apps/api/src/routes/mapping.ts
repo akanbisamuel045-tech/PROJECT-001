@@ -90,7 +90,7 @@ export function registerMappingRoutes(
     } catch (err: any) {
       handleRouteError(err, res, req.url || '');
     }
-  }, { requiresAuth: true, requiredScopes: ['write:stores'] });
+  }, { requiresAuth: true, requiredScopes: ['write:stores'], operation: 'mappings.create' });
 
   // 2. GET /api/v1/stores/:storeId/mappings/:mappingType - Get active mapping
   router.addRoute('GET', '/api/v1/stores/:storeId/mappings/:mappingType', async (req: ApiRequest, res: ApiResponse) => {
@@ -129,7 +129,7 @@ export function registerMappingRoutes(
     } catch (err: any) {
       handleRouteError(err, res, req.url || '');
     }
-  }, { requiresAuth: true, requiredScopes: ['read:stores'] });
+  }, { requiresAuth: true, requiredScopes: ['read:stores'], operation: 'mappings.get_active' });
 
   // 3. GET /api/v1/stores/:storeId/mappings/:mappingType/versions - List mapping versions
   router.addRoute('GET', '/api/v1/stores/:storeId/mappings/:mappingType/versions', async (req: ApiRequest, res: ApiResponse) => {
@@ -157,7 +157,7 @@ export function registerMappingRoutes(
     } catch (err: any) {
       handleRouteError(err, res, req.url || '');
     }
-  }, { requiresAuth: true, requiredScopes: ['read:stores'] });
+  }, { requiresAuth: true, requiredScopes: ['read:stores'], operation: 'mappings.list_versions' });
 
   // 4. POST /api/v1/stores/:storeId/mappings/:mappingType/activate - Activate mapping version
   router.addRoute('POST', '/api/v1/stores/:storeId/mappings/:mappingType/activate', async (req: ApiRequest, res: ApiResponse) => {
@@ -214,7 +214,7 @@ export function registerMappingRoutes(
       }
       handleRouteError(err, res, req.url || '');
     }
-  }, { requiresAuth: true, requiredScopes: ['write:stores'] });
+  }, { requiresAuth: true, requiredScopes: ['write:stores'], operation: 'mappings.activate' });
 
   // 5. POST /api/v1/stores/:storeId/mappings/preview - Dry-run mapping preview
   router.addRoute('POST', '/api/v1/stores/:storeId/mappings/preview', async (req: ApiRequest, res: ApiResponse) => {
@@ -263,7 +263,7 @@ export function registerMappingRoutes(
     } catch (err: any) {
       handleRouteError(err, res, req.url || '');
     }
-  }, { requiresAuth: true, requiredScopes: ['read:stores'] });
+  }, { requiresAuth: true, requiredScopes: ['read:stores'], operation: 'mappings.preview' });
 
   // 6. POST /api/v1/stores/:storeId/mappings/discover - Heuristic schema discovery (Human Gate)
   router.addRoute('POST', '/api/v1/stores/:storeId/mappings/discover', async (req: ApiRequest, res: ApiResponse) => {
@@ -294,5 +294,5 @@ export function registerMappingRoutes(
     } catch (err: any) {
       handleRouteError(err, res, req.url || '');
     }
-  }, { requiresAuth: true, requiredScopes: ['read:stores'] });
+  }, { requiresAuth: true, requiredScopes: ['read:stores'], operation: 'mappings.discover' });
 }

@@ -1,7 +1,14 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { URL } from 'node:url';
 import type { ApiRequest, ApiResponse, ApiHandler, RouteMatch } from './types.ts';
-import { runWithTenant, type SyncPricerRepository, type ApiKeyScope } from '../../../packages/database/src/index.ts';
+import {
+  runWithTenant,
+  API_OPERATION_SCOPE_TABLE,
+  resolveStaScopesForApiOperation,
+  type SyncPricerRepository,
+  type ApiKeyScope,
+  type ApiOperationName
+} from '../../../packages/database/src/index.ts';
 import { ApiAuthenticator } from './middleware/auth.ts';
 import { SlidingWindowRateLimiter } from './middleware/rate-limiter.ts';
 import { sendProblemResponse, handleRouteError } from './middleware/error-handler.ts';
@@ -13,6 +20,7 @@ interface RouteEntry {
   handler: ApiHandler;
   requiresAuth: boolean;
   requiredScopes: ApiKeyScope[];
+  operation?: ApiOperationName;
 }
 
 export class ApiRouter {
@@ -29,7 +37,7 @@ export class ApiRouter {
     method: string,
     path: string,
     handler: ApiHandler,
-    options: { requiresAuth?: boolean; requiredScopes?: ApiKeyScope[] } = {}
+    options: { requiresAuth?: boolean; requiredScopes?: ApiKeyScope[]; operation?: ApiOperationName } = {}
   ): void {
     const paramNames: string[] = [];
     const regexPattern = path
@@ -46,7 +54,8 @@ export class ApiRouter {
       paramNames,
       handler,
       requiresAuth: options.requiresAuth ?? true,
-      requiredScopes: options.requiredScopes || []
+      requiredScopes: options.requiredScopes || [],
+      operation: options.operation
     });
   }
 
@@ -64,7 +73,8 @@ export class ApiRouter {
           handler: route.handler,
           params,
           requiresAuth: route.requiresAuth,
-          requiredScopes: route.requiredScopes
+          requiredScopes: route.requiredScopes,
+          operation: route.operation
         };
       }
     }
@@ -175,7 +185,7 @@ export class ApiRouter {
 
       req.auth = authContext;
 
-      // Verify scopes
+      // Verify explicit Stage 3 scopes (no 'admin' wildcard bypass)
       for (const scope of match.requiredScopes || []) {
         if (!ApiAuthenticator.hasScope(authContext.scopes, scope)) {
           sendProblemResponse(res, 403, {
@@ -188,6 +198,29 @@ export class ApiRouter {
           });
           return;
         }
+      }
+
+      // Fail closed unless route is explicitly mapped to an approved STA v2 operation
+      if (!match.operation || !Object.prototype.hasOwnProperty.call(API_OPERATION_SCOPE_TABLE, match.operation)) {
+        sendProblemResponse(res, 403, {
+          type: 'https://api.syncpricer.io/errors/forbidden',
+          title: 'Unmapped API Operation',
+          status: 403,
+          detail: 'This operation does not have an approved STA v2 scope mapping and is blocked by fail-closed policy.',
+          instance: pathname,
+          code: 'UNMAPPED_API_OPERATION'
+        });
+        return;
+      }
+
+      try {
+        const rule = API_OPERATION_SCOPE_TABLE[match.operation];
+        if (rule.staScopes !== 'payload_derived') {
+          authContext.staScopes = resolveStaScopesForApiOperation(match.operation, authContext.scopes);
+        }
+      } catch (err: any) {
+        handleRouteError(err, res, pathname);
+        return;
       }
 
       // Execute inside tenant isolation boundary

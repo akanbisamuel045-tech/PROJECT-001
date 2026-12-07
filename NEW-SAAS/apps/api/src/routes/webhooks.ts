@@ -141,7 +141,7 @@ export function registerWebhookRoutes(
       success: true,
       data: subs
     });
-  }, { requiresAuth: true, requiredScopes: ['read:webhooks'] });
+  }, { requiresAuth: true, requiredScopes: ['read:webhooks'], operation: 'webhooks.list' });
 
   // POST /api/v1/webhooks/subscriptions
   router.addRoute('POST', '/api/v1/webhooks/subscriptions', async (req: ApiRequest, res: ApiResponse) => {
@@ -182,7 +182,7 @@ export function registerWebhookRoutes(
       success: true,
       data: sub
     });
-  }, { requiresAuth: true, requiredScopes: ['write:webhooks'] });
+  }, { requiresAuth: true, requiredScopes: ['write:webhooks'], operation: 'webhooks.create' });
 
   // DELETE /api/v1/webhooks/subscriptions/:id
   router.addRoute('DELETE', '/api/v1/webhooks/subscriptions/:id', async (req: ApiRequest, res: ApiResponse) => {
@@ -193,5 +193,5 @@ export function registerWebhookRoutes(
       success: true,
       message: `Webhook subscription "${subId}" deleted.`
     });
-  }, { requiresAuth: true, requiredScopes: ['write:webhooks'] });
+  }, { requiresAuth: true, requiredScopes: ['write:webhooks'], operation: 'webhooks.delete' });
 }

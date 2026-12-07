@@ -1,5 +1,8 @@
 import type { ApiRequest, ApiResponse } from '../types.ts';
-import type { SyncPricerRepository } from '../../../../packages/database/src/index.ts';
+import {
+  resolveStaScopesForApiOperation,
+  type SyncPricerRepository
+} from '../../../../packages/database/src/index.ts';
 import { sendProblemResponse } from '../middleware/error-handler.ts';
 
 export function registerProductRoutes(
@@ -32,7 +35,7 @@ export function registerProductRoutes(
         total_pages: Math.ceil(result.total / limit)
       }
     });
-  }, { requiresAuth: true, requiredScopes: ['read:products'] });
+  }, { requiresAuth: true, requiredScopes: ['read:products'], operation: 'products.list' });
 
   // GET /api/v1/products/:sku
   router.addRoute('GET', '/api/v1/products/:sku', async (req: ApiRequest, res: ApiResponse) => {
@@ -54,7 +57,7 @@ export function registerProductRoutes(
       success: true,
       data: product
     });
-  }, { requiresAuth: true, requiredScopes: ['read:products'] });
+  }, { requiresAuth: true, requiredScopes: ['read:products'], operation: 'products.get' });
 
   // POST /api/v1/products
   router.addRoute('POST', '/api/v1/products', async (req: ApiRequest, res: ApiResponse) => {
@@ -89,6 +92,25 @@ export function registerProductRoutes(
       return;
     }
 
+    const parsedCostPrice = cost_price !== undefined && cost_price !== null ? parseFloat(cost_price) : undefined;
+    const parsedComparePrice =
+      compare_at_price !== undefined && compare_at_price !== null ? parseFloat(compare_at_price) : undefined;
+    const parsedStockQuantity = stock_quantity !== undefined ? parseInt(stock_quantity, 10) : 0;
+    const resolvedStockStatus = stock_status || 'in_stock';
+
+    if (req.auth) {
+      req.auth.staScopes = resolveStaScopesForApiOperation('products.create', req.auth.scopes, {
+        productCreatePayload: {
+          retail_price: priceNum,
+          cost_price: parsedCostPrice ?? 0,
+          compare_at_price: parsedComparePrice ?? null,
+          currency: 'USD',
+          stock_quantity: parsedStockQuantity,
+          stock_status: resolvedStockStatus
+        }
+      });
+    }
+
     const baseSlug = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
     const slug = `${baseSlug}-${sku.toLowerCase()}`;
 
@@ -97,10 +119,10 @@ export function registerProductRoutes(
       sku,
       slug,
       retail_price: priceNum,
-      cost_price: cost_price ? parseFloat(cost_price) : undefined,
-      compare_at_price: compare_at_price ? parseFloat(compare_at_price) : undefined,
-      stock_quantity: stock_quantity !== undefined ? parseInt(stock_quantity, 10) : 0,
-      stock_status: stock_status || 'in_stock',
+      cost_price: parsedCostPrice,
+      compare_at_price: parsedComparePrice,
+      stock_quantity: parsedStockQuantity,
+      stock_status: resolvedStockStatus,
       brand_name,
       category_name,
       currency: 'USD',
@@ -111,7 +133,7 @@ export function registerProductRoutes(
       success: true,
       data: created
     });
-  }, { requiresAuth: true, requiredScopes: ['write:products'] });
+  }, { requiresAuth: true, requiredScopes: ['write:products'], operation: 'products.create' });
 
   // PATCH /api/v1/products/:sku
   router.addRoute('PATCH', '/api/v1/products/:sku', async (req: ApiRequest, res: ApiResponse) => {
@@ -151,13 +173,19 @@ export function registerProductRoutes(
     if (body.stock_quantity !== undefined) updates.stock_quantity = parseInt(body.stock_quantity, 10);
     if (body.stock_status !== undefined) updates.stock_status = body.stock_status;
 
+    if (req.auth) {
+      req.auth.staScopes = resolveStaScopesForApiOperation('products.update', req.auth.scopes, {
+        productUpdatePayload: { ...body, ...updates }
+      });
+    }
+
     const updated = await repository.updateProduct(sku, updates);
 
     res.sendJson(200, {
       success: true,
       data: updated
     });
-  }, { requiresAuth: true, requiredScopes: ['write:products'] });
+  }, { requiresAuth: true, requiredScopes: ['write:products'], operation: 'products.update' });
 
   // POST /api/v1/products/bulk-update
   router.addRoute('POST', '/api/v1/products/bulk-update', async (req: ApiRequest, res: ApiResponse) => {
@@ -172,6 +200,12 @@ export function registerProductRoutes(
         instance: req.url
       });
       return;
+    }
+
+    if (req.auth) {
+      req.auth.staScopes = resolveStaScopesForApiOperation('products.bulk_update', req.auth.scopes, {
+        productBulkUpdateItems: items
+      });
     }
 
     let updatedCount = 0;
@@ -210,5 +244,5 @@ export function registerProductRoutes(
       failed_count: failedCount,
       results
     });
-  }, { requiresAuth: true, requiredScopes: ['write:products'] });
+  }, { requiresAuth: true, requiredScopes: ['write:products'], operation: 'products.bulk_update' });
 }

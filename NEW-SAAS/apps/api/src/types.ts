@@ -1,11 +1,14 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { ApiKey, ApiKeyScope } from '../../../packages/database/src/types.ts';
+import type { ApiOperationName } from '../../../packages/database/src/scope-mapping.ts';
+import type { StaScope } from '../../../packages/database/src/sta-types.ts';
 
 export interface AuthContext {
   tenantId: string;
   userId?: string;
   apiKey?: ApiKey;
   scopes: ApiKeyScope[];
+  staScopes?: readonly StaScope[];
   actorEmail?: string;
 }
 
@@ -45,4 +48,5 @@ export interface RouteMatch {
   params: Record<string, string>;
   requiresAuth?: boolean;
   requiredScopes?: ApiKeyScope[];
+  operation?: ApiOperationName;
 }

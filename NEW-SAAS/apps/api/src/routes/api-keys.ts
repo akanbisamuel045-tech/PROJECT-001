@@ -42,7 +42,7 @@ export function registerApiKeyRoutes(
         warning: 'This is the only time your API secret key will be displayed. Store it securely.'
       }
     });
-  }, { requiresAuth: true, requiredScopes: ['write:stores'] });
+  }, { requiresAuth: true, requiredScopes: ['admin:api_keys'], operation: 'api_keys.create' });
 
   // GET /api/v1/auth/api-keys
   router.addRoute('GET', '/api/v1/auth/api-keys', async (req: ApiRequest, res: ApiResponse) => {
@@ -52,7 +52,7 @@ export function registerApiKeyRoutes(
       success: true,
       data: keys
     });
-  }, { requiresAuth: true, requiredScopes: ['read:stores'] });
+  }, { requiresAuth: true, requiredScopes: ['admin:api_keys'], operation: 'api_keys.list' });
 
   // DELETE /api/v1/auth/api-keys/:id
   router.addRoute('DELETE', '/api/v1/auth/api-keys/:id', async (req: ApiRequest, res: ApiResponse) => {
@@ -65,7 +65,7 @@ export function registerApiKeyRoutes(
       success: true,
       message: `API key "${revoked.name}" has been revoked and is immediately inactive.`
     });
-  }, { requiresAuth: true, requiredScopes: ['write:stores'] });
+  }, { requiresAuth: true, requiredScopes: ['admin:api_keys'], operation: 'api_keys.revoke' });
 
   // POST /api/v1/auth/api-keys/:id/rotate
   router.addRoute('POST', '/api/v1/auth/api-keys/:id/rotate', async (req: ApiRequest, res: ApiResponse) => {
@@ -86,5 +86,5 @@ export function registerApiKeyRoutes(
         warning: 'Previous API key has been revoked. Store your new API secret key securely.'
       }
     });
-  }, { requiresAuth: true, requiredScopes: ['write:stores'] });
+  }, { requiresAuth: true, requiredScopes: ['admin:api_keys'], operation: 'api_keys.rotate' });
 }

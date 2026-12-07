@@ -26,7 +26,7 @@ export function registerStoreRoutes(
       success: true,
       data: safeStores
     });
-  }, { requiresAuth: true, requiredScopes: ['read:stores'] });
+  }, { requiresAuth: true, requiredScopes: ['read:stores'], operation: 'stores.list' });
 
   // POST /api/v1/stores
   router.addRoute('POST', '/api/v1/stores', async (req: ApiRequest, res: ApiResponse) => {
@@ -110,7 +110,7 @@ export function registerStoreRoutes(
         created_at: store.created_at
       }
     });
-  }, { requiresAuth: true, requiredScopes: ['write:stores'] });
+  }, { requiresAuth: true, requiredScopes: ['write:stores'], operation: 'stores.create' });
 
   // GET /api/v1/stores/:storeId
   router.addRoute('GET', '/api/v1/stores/:storeId', async (req: ApiRequest, res: ApiResponse) => {
@@ -136,7 +136,7 @@ export function registerStoreRoutes(
         credentials: maskCredentials(store.encrypted_credentials)
       }
     });
-  }, { requiresAuth: true, requiredScopes: ['read:stores'] });
+  }, { requiresAuth: true, requiredScopes: ['read:stores'], operation: 'stores.get' });
 
   // PATCH /api/v1/stores/:storeId
   router.addRoute('PATCH', '/api/v1/stores/:storeId', async (req: ApiRequest, res: ApiResponse) => {
@@ -202,7 +202,7 @@ export function registerStoreRoutes(
         credentials: maskCredentials(updated.encrypted_credentials)
       }
     });
-  }, { requiresAuth: true, requiredScopes: ['write:stores'] });
+  }, { requiresAuth: true, requiredScopes: ['write:stores'], operation: 'stores.update' });
 
   // DELETE /api/v1/stores/:storeId
   router.addRoute('DELETE', '/api/v1/stores/:storeId', async (req: ApiRequest, res: ApiResponse) => {
@@ -213,7 +213,7 @@ export function registerStoreRoutes(
       success: true,
       message: `Store "${storeId}" was successfully disconnected.`
     });
-  }, { requiresAuth: true, requiredScopes: ['write:stores'] });
+  }, { requiresAuth: true, requiredScopes: ['write:stores'], operation: 'stores.delete' });
 
   // POST /api/v1/stores/:storeId/test
   router.addRoute('POST', '/api/v1/stores/:storeId/test', async (req: ApiRequest, res: ApiResponse) => {
@@ -243,7 +243,7 @@ export function registerStoreRoutes(
         healthy: health.connected
       }
     });
-  }, { requiresAuth: true, requiredScopes: ['read:stores'] });
+  }, { requiresAuth: true, requiredScopes: ['read:stores'], operation: 'stores.test' });
 
   // POST /api/v1/stores/:storeId/sync
   router.addRoute('POST', '/api/v1/stores/:storeId/sync', async (req: ApiRequest, res: ApiResponse) => {
@@ -287,5 +287,5 @@ export function registerStoreRoutes(
       processedCount: syncResult.processedCount,
       errorCount: syncResult.errorCount
     });
-  }, { requiresAuth: true, requiredScopes: ['write:stores'] });
+  }, { requiresAuth: true, requiredScopes: ['write:stores'], operation: 'stores.sync' });
 }

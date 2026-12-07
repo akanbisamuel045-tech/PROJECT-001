@@ -16,5 +16,5 @@ export function registerAuditLogRoutes(
       data: sorted,
       total: logs.length
     });
-  }, { requiresAuth: true, requiredScopes: ['read:products'] });
+  }, { requiresAuth: true, requiredScopes: ['read:audit_logs'], operation: 'audit_logs.list' });
 }

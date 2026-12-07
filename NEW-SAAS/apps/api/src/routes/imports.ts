@@ -79,7 +79,7 @@ export function registerImportRoutes(
         detectedMapping: parseResult.detected_mapping
       }
     });
-  }, { requiresAuth: true, requiredScopes: ['write:imports'] });
+  }, { requiresAuth: true, requiredScopes: ['write:imports'], operation: 'imports.upload' });
 
   // GET /api/v1/imports/:batchId
   router.addRoute('GET', '/api/v1/imports/:batchId', async (req: ApiRequest, res: ApiResponse) => {
@@ -101,7 +101,7 @@ export function registerImportRoutes(
       success: true,
       data: batch
     });
-  }, { requiresAuth: true, requiredScopes: ['read:imports'] });
+  }, { requiresAuth: true, requiredScopes: ['read:imports'], operation: 'imports.get' });
 
   // GET /api/v1/imports/:batchId/preview
   router.addRoute('GET', '/api/v1/imports/:batchId/preview', async (req: ApiRequest, res: ApiResponse) => {
@@ -137,7 +137,7 @@ export function registerImportRoutes(
         total_pages: Math.ceil(rows.length / limit)
       }
     });
-  }, { requiresAuth: true, requiredScopes: ['read:imports'] });
+  }, { requiresAuth: true, requiredScopes: ['read:imports'], operation: 'imports.preview' });
 
   // POST /api/v1/imports/:batchId/approve
   router.addRoute('POST', '/api/v1/imports/:batchId/approve', async (req: ApiRequest, res: ApiResponse) => {
@@ -183,7 +183,7 @@ export function registerImportRoutes(
         approvedCount
       }
     });
-  }, { requiresAuth: true, requiredScopes: ['write:imports'] });
+  }, { requiresAuth: true, requiredScopes: ['write:imports'], operation: 'imports.approve' });
 
   // POST /api/v1/imports/:batchId/apply
   router.addRoute('POST', '/api/v1/imports/:batchId/apply', async (req: ApiRequest, res: ApiResponse) => {
@@ -225,7 +225,7 @@ export function registerImportRoutes(
         snapshotId: result.snapshotId
       }
     });
-  }, { requiresAuth: true, requiredScopes: ['write:imports'] });
+  }, { requiresAuth: true, requiredScopes: ['write:imports'], operation: 'imports.apply' });
 
   // POST /api/v1/imports/:batchId/rollback
   router.addRoute('POST', '/api/v1/imports/:batchId/rollback', async (req: ApiRequest, res: ApiResponse) => {
@@ -245,5 +245,5 @@ export function registerImportRoutes(
       skippedConflictCount: rollbackResult.skippedConflictCount,
       conflicts: rollbackResult.conflicts
     });
-  }, { requiresAuth: true, requiredScopes: ['write:imports'] });
+  }, { requiresAuth: true, requiredScopes: ['write:imports'], operation: 'imports.rollback' });
 }
